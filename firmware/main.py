@@ -338,7 +338,7 @@ def mpu_wake():
     global i2c
     try:
         if i2c is None:
-            i2c = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=400000)
+            i2c = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000)
         if MPU_ADDR not in i2c.scan():
             return False
         i2c.writeto_mem(MPU_ADDR, 0x6B, b"\x00")     # оятамыз

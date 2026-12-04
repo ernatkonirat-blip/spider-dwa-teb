@@ -26,7 +26,7 @@ def dist(i):
     return None if t < 0 else t * 0.01715       # см
 
 
-i2c = I2C(0, sda=Pin(SDA), scl=Pin(SCL), freq=400000)
+i2c = I2C(0, sda=Pin(SDA), scl=Pin(SCL), freq=100000)
 
 
 def mpu_wake():
@@ -58,8 +58,17 @@ def gz():
 bias = 0.0
 if mpu:
     print("Гироскоп калибрленуде, роботты қозғалтпа…")
-    bias = sum(gz() for _ in range(200)) / 200
-    print("bias = %.2f °/с" % bias)
+    s, n, err = 0.0, 0, 0
+    for _ in range(200):
+        try:
+            s += gz(); n += 1
+        except OSError:
+            err += 1
+        time.sleep_ms(3)
+    bias = s / n if n else 0.0
+    print("bias = %.2f °/с  (200 оқудың %d-і сәтсіз)" % (bias, err))
+    if err:
+        print("!!! MPU оқу кезінде %d рет үзілді — контакт нашар (түйреуіштер дәнекерленбеген немесе сым босаған)" % err)
 
 th, last, lost, last_try = 0.0, time.ticks_ms(), 0, time.ticks_ms()
 while True:
