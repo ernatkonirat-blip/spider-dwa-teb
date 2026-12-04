@@ -114,7 +114,7 @@ figure figcaption{font-size:12px;color:var(--mute);margin-bottom:5px}
 .pgroup{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 .pgroup h3{font-size:12px;color:var(--text);font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:7px}
 .pgroup h3 i{width:8px;height:8px;border-radius:2px;display:inline-block}
-.prow{display:grid;grid-template-columns:1fr 110px 54px;gap:8px;align-items:center;font-size:12.5px;color:var(--mute);padding:3px 0}
+.prow{display:grid;grid-template-columns:1fr 100px 74px;gap:8px;align-items:center;font-size:12.5px;color:var(--mute);padding:3px 0}
 .prow b{font:600 12px ui-monospace,Consolas,monospace;color:var(--text);text-align:right}
 input[type=range]{width:100%;accent-color:var(--dwa)}
 input[type=number],.inl input{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:7px;height:30px;padding:0 8px;font:inherit;font-size:12.5px;width:70px}
@@ -145,6 +145,9 @@ th.dwa{color:var(--dwa)} th.teb{color:var(--teb)}
 .dot.wait{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.25)}
 .wifiip{margin-top:10px}
 .goalrow{display:flex;gap:12px;margin:12px 0}
+.calrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.calrow input{width:80px}
+.prow input[type=checkbox]{width:18px;height:18px;accent-color:var(--dwa);justify-self:end}
 .rangerow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:12.5px;color:var(--mute)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-top:10px;font-size:12.5px;color:var(--mute)}

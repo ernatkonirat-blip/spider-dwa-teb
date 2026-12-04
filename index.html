@@ -213,13 +213,25 @@
       <div class="card">
         <h2><svg class="i"><use href="#i-cpu"/></svg>Автономды режим</h2>
         <div class="seg full" id="algSeg"><button data-a="DWA" class="on">DWA</button><button data-a="TEB">TEB</button></div>
-        <div class="rangerow"><span>HC-SR04 көру қашықтығы</span><div class="seg" id="rangeSeg"><button data-r="0.5">0.5 м</button><button data-r="0.8" class="on">0.8 м</button><button data-r="1.2">1.2 м</button></div></div>
         <div class="goalrow"><label class="inl">Мақсат x <input type="number" id="gx" value="2.7" step="0.1"></label><label class="inl">y <input type="number" id="gy" value="1.7" step="0.1"></label></div>
         <div class="row2">
           <button class="btn primary" id="bAuto"><svg class="i"><use href="#i-play"/></svg><span>Бастау</span></button>
           <button class="btn danger" id="bStopAll"><svg class="i"><use href="#i-stop"/></svg>STOP</button>
         </div>
         <div class="kv" id="autoInfo"></div>
+      </div>
+      <div class="card params" id="calCard">
+        <div class="phead"><h2><svg class="i"><use href="#i-sliders"/></svg>Баптау және калибровка</h2><button class="btn ghost sm" id="bCalDef">Әдепкі</button></div>
+        <div id="calBox"></div>
+        <div class="pgroup">
+          <h3><i style="background:#22c55e"></i>Қадамды калибрлеу (одометрия)</h3>
+          <p class="note" style="margin:0 0 8px">Роботты түзу жерге қой, «Тест» бас. Робот 10 с алға жүреді. Жүрген жолын метрмен өлшеп, см-мен жаз да, «Қолдану» бас.</p>
+          <div class="calrow"><button class="btn" id="bStepTest"><svg class="i"><use href="#i-play"/></svg><span>Тест: 10 с алға</span></button>
+            <label class="inl"><input type="number" id="stepMeas" placeholder="см" min="1" max="300" step="0.5"> см</label>
+            <button class="btn primary" id="bStepApply">Қолдану</button></div>
+          <div class="note" id="stepInfo"></div>
+        </div>
+        <p class="note" id="calNote">Өзгерістер браузерде сақталады және роботқа жіберіледі (роботтың жадына cfg.json болып жазылады).</p>
       </div>
       <div class="card">
         <h2><svg class="i"><use href="#i-hand"/></svg>Қолмен басқару</h2>

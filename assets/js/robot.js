@@ -102,6 +102,11 @@
       else if (o.c === "stop") this.cmd = { v: 0, w: 0 };
       else if (o.c === "pose") Object.assign(this.s, { x: o.x, y: o.y, th: o.th });
       else if (o.c === "usr") this.cfg.US.rmax = o.r;
+      else if (o.c === "cfg") {
+        const v = o.v || {};
+        if (v.rmax) this.cfg.US.rmax = v.rmax; if (v.vmax) this.cfg.ROBOT.vmax = v.vmax; if (v.wmax) this.cfg.ROBOT.wmax = v.wmax;
+        setTimeout(() => this.onMsg(JSON.stringify({ log: "Баптау роботта сақталды (демо)", cfg: v })), 50);
+      }
     }
     tick() {
       const RB = this.cfg.ROBOT, dt = 0.1, s = this.s;
@@ -119,10 +124,69 @@
   // ===================== Панель =====================
   const scene = new R.Scene($("rcv"));
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
-  // HC-SR04 көру қашықтығы: rmax — одан алыс эхо есептелмейді, use — жергілікті картаға тек осы қашықтықтағы нүктелер қосылады
-  const RANGES = { "0.5": [0.5, 0.4], "0.8": [0.8, 0.5], "1.2": [1.2, 0.8] };
-  let range = "0.8";
-  function applyRange() { const [r, u] = RANGES[range]; cfg.US.rmax = r; cfg.US.use_range = u; if (link) link.send({ c: "usr", r }); }
+  // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
+  const CAL_KEY = "spider14_cal_v1";
+  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, enL: true, enR: true, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
+  let cal = Object.assign({}, CAL_DEF);
+  try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
+  const CAL_UI = [
+    ["HC-SR04 датчиктері", "#0e7490", [
+      ["rmax", "Көру қашықтығы", 0.15, 1.5, 0.05, v => (v * 100).toFixed(0) + " см"],
+      ["use", "Картаға қосу қашықтығы", 0.1, 1.2, 0.05, v => (v * 100).toFixed(0) + " см"],
+      ["rmin", "Жақын шектеу (одан жақынын елемеу)", 0, 0.25, 0.01, v => (v * 100).toFixed(0) + " см"],
+      ["memory", "Нүктелер жады", 1, 15, 0.5, v => v.toFixed(1) + " с"],
+      ["enL", "Сол датчик қосулы", "bool"], ["enR", "Оң датчик қосулы", "bool"]]],
+    ["Қозғалыс", "#4f8cff", [
+      ["vmax", "Ең жоғары жылдамдық", 0.02, 0.2, 0.005, v => (v * 100).toFixed(1) + " см/с"],
+      ["wmax", "Ең жоғары бұрылу", 0.3, 3, 0.05, v => v.toFixed(2) + " рад/с"],
+      ["R", "Робот радиусы (қауіпсіздік)", 0.06, 0.2, 0.005, v => (v * 100).toFixed(1) + " см"],
+      ["goal", "Мақсатқа жету дәлдігі", 0.03, 0.2, 0.01, v => (v * 100).toFixed(0) + " см"]]],
+    ["Одометрия", "#22c55e", [
+      ["step", "Бір цикл жолы (STEP_M)", 0.01, 0.12, 0.001, v => (v * 1000).toFixed(0) + " мм"],
+      ["turn", "Бұрылу коэффициенті (гироскопсыз)", 0.3, 3, 0.05, v => v.toFixed(2)],
+      ["yaw", "Гироскоп бағытын кері ету (YAW −1)", "bool"]]],
+  ];
+  function calToCfg() {
+    if (!cfg) return;
+    cfg.US.rmax = cal.rmax; cfg.US.use_range = Math.min(cal.use, cal.rmax); cfg.US.memory = cal.memory;
+    cfg.ROBOT.vmax = cal.vmax; cfg.ROBOT.wmax = cal.wmax; cfg.ROBOT.R = cal.R; cfg.SIM.goal_tol = cal.goal;
+  }
+  function calToRobot() {
+    return { rmax: cal.rmax, rmin: cal.rmin, en: [cal.enL ? 1 : 0, cal.enR ? 1 : 0], step: cal.step, turn: cal.turn, yaw: cal.yaw, vmax: cal.vmax, wmax: cal.wmax };
+  }
+  let calTimer = null;
+  function calChanged() {
+    try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {}
+    calToCfg();
+    if (bot) bot.per.pts = bot.per.pts.filter(p => Math.hypot(p.x - bot.x, p.y - bot.y) < cfg.US.use_range + 0.1);
+    clearTimeout(calTimer);
+    calTimer = setTimeout(() => { if (link) { link.send({ c: "cfg", v: calToRobot() }); $("calNote").textContent = "Роботқа жіберілді…"; } }, 400);
+    draw(); telemetry();
+  }
+  function buildCal() {
+    const box = $("calBox"); box.innerHTML = "";
+    for (const [title, color, rows] of CAL_UI) {
+      const grp = document.createElement("div"); grp.className = "pgroup";
+      grp.innerHTML = `<h3><i style="background:${color}"></i>${title}</h3>`;
+      for (const r of rows) {
+        const [k, label] = r, row = document.createElement("div"); row.className = "prow";
+        if (r[2] === "bool") {
+          const checked = k === "yaw" ? cal.yaw < 0 : !!cal[k];
+          row.innerHTML = `<span>${label}</span><span></span><input type="checkbox" ${checked ? "checked" : ""}>`;
+          row.querySelector("input").onchange = e => { if (k === "yaw") cal.yaw = e.target.checked ? -1 : 1; else cal[k] = e.target.checked; calChanged(); };
+        } else {
+          const [, , mn, mx, st, fmt] = r;
+          row.innerHTML = `<span>${label}</span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${cal[k]}"><b>${fmt(cal[k])}</b>`;
+          const inp = row.querySelector("input"), out = row.querySelector("b");
+          inp.oninput = () => { cal[k] = +inp.value; out.textContent = fmt(cal[k]); if (k === "rmax" || k === "use") { calToCfg(); draw(); } };
+          inp.onchange = () => { cal[k] = +inp.value; calChanged(); };
+        }
+        grp.appendChild(row);
+      }
+      box.appendChild(grp);
+    }
+    $("stepInfo").textContent = `Қазіргі STEP_M = ${(cal.step * 1000).toFixed(0)} мм. Тест кезінде одометрия бойынша ${(cal.vmax * 10 * 100).toFixed(0)} см жүруі керек.`;
+  }
   let cfg, room, world, bot, tel = null, lastTel = 0, rate = 0, rateCnt = 0, rateT = performance.now(), held = null, heldTimer = null;
 
   function log(s) {
@@ -132,7 +196,7 @@
   function setupWorld() {
     cfg = V.clone(window.App ? window.App.getCfg() : V.DEFAULTS);
     room = [+$("roomW").value || 3, +$("roomH").value || 2]; cfg.ARENA = room;
-    { const [r, u] = RANGES[range]; cfg.US.rmax = r; cfg.US.use_range = u; }
+    calToCfg();
     world = new V.World(0, cfg, false);
     world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
     const pose = bot ? [bot.x, bot.y, bot.th] : world.start;
@@ -156,7 +220,8 @@
 
   function onMsg(line) {
     let d; try { d = JSON.parse(line); } catch (e) { log("Робот: " + line); return; }
-    if (d.log) { log("Робот: " + d.log); return; }
+    if (d.log) { log("Робот: " + d.log); if (d.cfg) $("calNote").textContent = "Роботта сақталды: " + new Date().toLocaleTimeString("kk-KZ"); return; }
+    if (d.cfg && typeof d.x !== "number") { log("Роботтағы баптау: " + JSON.stringify(d.cfg)); return; }
     tel = d; rateCnt++;
     const now = performance.now(), dt = Math.min(0.5, (now - lastTel) / 1000 || 0.1); lastTel = now;
     if (now - rateT > 1000) { rate = rateCnt * 1000 / (now - rateT); rateCnt = 0; rateT = now; }
@@ -167,6 +232,9 @@
     bot.T += dt; world.t += dt;
     if (Array.isArray(d.us)) d.us.forEach((r, i) => {
       if (typeof r !== "number") return;
+      if (!(i ? cal.enR : cal.enL)) { bot.us[i] = cfg.US.rmax; return; }        // датчик өшірулі
+      if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын — елемейміз
+      r = Math.min(r, cfg.US.rmax);
       const [mx, my, ma] = cfg.US.mount[i], c = Math.cos(bot.th), s = Math.sin(bot.th);
       bot.us[i] = r;
       bot.per.integrate(bot.x + c * mx - s * my, bot.y + s * mx + c * my, bot.th + ma, r, world.t);
@@ -224,13 +292,15 @@
   function telemetry() {
     const t = tel || {}, us = bot.us, rmax = cfg.US.rmax, col = d => d >= rmax - 1e-3 ? "#334155" : d < 0.3 ? "#ef4444" : "#22c55e";
     const ust = d => d >= rmax - 1e-3 ? "эхо жоқ" : (d * 100).toFixed(0) + " см";
+    const ustL = cal.enL ? ust(us[0]) : "өшірулі", ustR = cal.enR ? ust(us[1]) : "өшірулі";
     $("tele").innerHTML =
-      bar("HC-SR04 сол", us[0], rmax, ust(us[0]), col(us[0])) + bar("HC-SR04 оң", us[1], rmax, ust(us[1]), col(us[1])) +
+      bar("HC-SR04 сол", us[0], rmax, ustL, col(us[0])) + bar("HC-SR04 оң", us[1], rmax, ustR, col(us[1])) +
       bar("Сол аяқтар", bot.sl || 0, cfg.ROBOT.stride_max, (bot.sl || 0).toFixed(1) + "°", R.COL[alg], true) +
       bar("Оң аяқтар", bot.sr || 0, cfg.ROBOT.stride_max, (bot.sr || 0).toFixed(1) + "°", R.COL[alg], true) +
       `<div class="kv"><span>Орны (x, y)</span><b>${bot.x.toFixed(2)}, ${bot.y.toFixed(2)} м</b><span>Бағыты θ</span><b>${(bot.th * 180 / Math.PI).toFixed(0)}°</b>
        <span>v / ω</span><b>${(bot.v * 100).toFixed(1)} см/с · ${bot.wz.toFixed(2)} рад/с</b>
-       <span>Батарея</span><b>${t.bat ? t.bat.toFixed(2) + " В" : "—"}</b><span>Телеметрия</span><b>${rate.toFixed(1)} Гц</b></div>`;
+       <span>Гироскоп</span><b>${t.imu === undefined ? "—" : t.imu ? "бар" : "жоқ"}</b><span>Нұсқа</span><b>${t.fw || "—"}</b>
+       <span>Телеметрия</span><b>${rate.toFixed(1)} Гц</b></div>`;
     $("autoInfo").innerHTML = `<span>Режим</span><b>${auto ? alg + " (автономды)" : "қолмен / күту"}</b>
       <span>Мақсатқа дейін</span><b>${(Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y) * 100).toFixed(0)} см</b>
       <span>Жоспарлау t<sub>p</sub></span><b>${(bot.tp / Math.max(bot.k, 1)).toFixed(2)} мс</b><span>Қайта жоспарлау</span><b>${bot.replans}</b>`;
@@ -254,14 +324,33 @@
       if (linkType === "demo") { bot.x = 0.3; bot.y = 0.3; bot.th = 0; bot.trail = []; bot.per.pts = []; }
       await link.connect();
       link.send({ c: "spd", v: spd });
-      applyRange();
+      link.send({ c: "cfg", v: calToRobot() });
     } catch (e) { log("Қате: " + e.message); onState("off", "Қосылмаған"); }
   };
-  document.querySelectorAll("#rangeSeg button").forEach(b => b.onclick = () => {
-    range = b.dataset.r; document.querySelectorAll("#rangeSeg button").forEach(x => x.classList.toggle("on", x === b));
-    applyRange(); bot.per.pts = bot.per.pts.filter(p => Math.hypot(p.x - bot.x, p.y - bot.y) < cfg.US.use_range + 0.1);
-    log(`HC-SR04 көру қашықтығы: ${cfg.US.rmax} м (картаға ${cfg.US.use_range} м-ге дейін)`); draw();
-  });
+  $("bCalDef").onclick = () => { cal = Object.assign({}, CAL_DEF); buildCal(); calChanged(); log("Баптау әдепкі мәндерге қайтарылды"); };
+  // Қадам калибровкасы: 10 с бойы v = vmax командасы, сосын нақты жолды өлшеп енгізу
+  let stepTimer = null;
+  $("bStepTest").onclick = () => {
+    if (!link) { log("Алдымен роботқа қосылыңыз"); return; }
+    if (stepTimer) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 10 с алға"; return; }
+    setAuto(false);
+    const t0 = performance.now();
+    $("bStepTest").querySelector("span").textContent = "Тоқтату";
+    log(`Қадам тесті басталды: 10 с, v = ${(cal.vmax * 100).toFixed(1)} см/с`);
+    stepTimer = setInterval(() => {
+      const el = (performance.now() - t0) / 1000;
+      if (el >= 10) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 10 с алға"; log("Қадам тесті бітті. Робот жүрген жолды өлшеп, см-мен жаз."); return; }
+      link.send({ c: "vw", v: cal.vmax, w: 0 });
+    }, 100);
+  };
+  $("bStepApply").onclick = () => {
+    const d = +$("stepMeas").value / 100;
+    if (!(d > 0)) { log("Робот жүрген жолды см-мен жаз"); return; }
+    const old = cal.step;
+    cal.step = Math.min(0.12, Math.max(0.01, old * d / (cal.vmax * 10)));
+    buildCal(); calChanged();
+    log(`STEP_M: ${(old * 1000).toFixed(0)} мм → ${(cal.step * 1000).toFixed(0)} мм (өлшенген жол ${(d * 100).toFixed(1)} см)`);
+  };
   document.querySelectorAll("#algSeg button").forEach(b => b.onclick = () => {
     alg = b.dataset.a; document.querySelectorAll("#algSeg button").forEach(x => x.classList.toggle("on", x === b)); bot.band = null; draw();
   });
@@ -317,6 +406,7 @@
   function show() { scene.fit(room[0], room[1]); draw(); telemetry(); }
   window.addEventListener("resize", () => { if (!$("view-robot").hidden) show(); });
 
+  buildCal();
   setupWorld();
   log("Панель дайын. Байланыс түрін таңдап, «Қосылу» батырмасын бас.");
   window.RobotPanel = { show };

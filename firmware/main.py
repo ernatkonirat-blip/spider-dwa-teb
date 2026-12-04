@@ -1,4 +1,4 @@
-# main.py v3.4 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
+# main.py v3.5 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
 #
 # Не жаңа (v2-мен салыстырғанда):
 #   * 2 x HC-SR04 (алдыңғы сол және оң, +-20 градус) — кезектесіп өлшейді, 10 Гц
@@ -53,6 +53,8 @@ TURN_K = 1.0             # бұрылу коэффициенті (гироско
 # --- HC-SR04 ---
 US_PINS = [(18, 19), (5, 23)]   # [(TRIG, ECHO) сол, (TRIG, ECHO) оң]. ECHO -> кернеу бөлгіш арқылы!
 US_RMAX = 0.8                   # көру қашықтығы, м: одан алыс эхо есептелмейді (сайттан өзгертуге болады)
+US_RMIN = 0.03                  # одан жақын эхо елемейді (өз аяғын / сымын көрмеу үшін), м
+US_EN = [True, True]            # [сол, оң] датчик қосулы ма
 US_TIMEOUT = int(US_RMAX / 0.0001715) + 300     # мкс
 
 # --- MPU-6050 ---
@@ -61,7 +63,7 @@ MPU_ADDR = 0x68
 YAW_SIGN = +1            # роботты қолмен СОЛҒА бұрғанда theta өспесе, -1 қой
 ZUPT_LIMIT = 3.0         # °/с: робот тұрғанда осыдан баяу айналу — дрейф деп есептеледі
 ZUPT_ALPHA = 0.02        # нөлдік ауытқуды жаңарту жылдамдығы (50 Гц-те ~1 с)
-FW_VERSION = "3.4"
+FW_VERSION = "3.5"
 
 
 def log(msg):
@@ -313,14 +315,17 @@ def us_measure(i):
     t = machine.time_pulse_us(us_echo[i], 1, US_TIMEOUT)
     if t < 0:
         return US_RMAX
-    return clamp(t * 0.0001715, 0.02, US_RMAX)      # 343 м/с / 2
+    d = t * 0.0001715                                # 343 м/с / 2
+    if d < US_RMIN:                                  # тым жақын: өз аяғы немесе сым — елемейміз
+        return US_RMAX
+    return min(d, US_RMAX)
 
 
 async def sensor_loop():
     i = 0
     while True:
         try:
-            d = us_measure(i)
+            d = us_measure(i) if US_EN[i] else US_RMAX
             h = us_hist[i]
             h.pop(0)
             h.append(d)
@@ -462,8 +467,71 @@ def handle_cmd(line):
         X, Y, TH = float(d.get("x", 0)), float(d.get("y", 0)), float(d.get("th", 0))
     elif c == "usr":
         set_us_range(float(d.get("r", 0.8)))
+        apply_cfg({})
+    elif c == "cfg":
+        ok = apply_cfg(d.get("v", {}))
+        reply({"log": "Баптау роботта сақталды" if ok else "Баптауды сақтау қатесі", "cfg": get_cfg()})
+    elif c == "getcfg":
+        reply({"cfg": get_cfg()})
     elif c == "stop":
         mode, manual_k, cmd_v, cmd_w = "idle", "S", 0.0, 0.0
+
+
+CFG_KEYS = ("rmax", "rmin", "en", "step", "turn", "yaw", "vmax", "wmax")
+
+
+def get_cfg():
+    return {"rmax": US_RMAX, "rmin": US_RMIN, "en": [int(US_EN[0]), int(US_EN[1])], "step": STEP_M,
+            "turn": TURN_K, "yaw": YAW_SIGN, "vmax": VMAX, "wmax": WMAX}
+
+
+def apply_cfg(d, save=True):
+    """Сайттан келген баптауды қолдану және cfg.json-ға сақтау (робот қайта қосылса да есінде қалады)."""
+    global US_RMIN, US_EN, STEP_M, TURN_K, YAW_SIGN, VMAX, WMAX, AUTO_MS
+    try:
+        if "rmax" in d:
+            set_us_range(float(d["rmax"]))
+        if "rmin" in d:
+            US_RMIN = clamp(float(d["rmin"]), 0.0, 0.3)
+        if "en" in d:
+            US_EN = [bool(d["en"][0]), bool(d["en"][1])]
+        if "step" in d:
+            STEP_M = clamp(float(d["step"]), 0.005, 0.2)
+        if "turn" in d:
+            TURN_K = clamp(float(d["turn"]), 0.1, 5.0)
+        if "yaw" in d:
+            YAW_SIGN = -1 if int(d["yaw"]) < 0 else 1
+        if "vmax" in d:
+            VMAX = clamp(float(d["vmax"]), 0.01, 0.3)
+        if "wmax" in d:
+            WMAX = clamp(float(d["wmax"]), 0.2, 4.0)
+        AUTO_MS = STEP_M / VMAX * 1000 / (6 * TICKS)
+        if save:
+            with open("cfg.json", "w") as f:
+                f.write(json.dumps(get_cfg()))
+        return True
+    except Exception as e:
+        log("cfg қате: %s" % e)
+        return False
+
+
+def load_cfg():
+    try:
+        with open("cfg.json") as f:
+            apply_cfg(json.loads(f.read()), save=False)
+        print("Баптау жүктелді:", get_cfg())
+    except OSError:
+        pass
+    except Exception as e:
+        log("cfg.json оқу қатесі: %s" % e)
+
+
+def reply(obj):
+    """Сайтқа бір реттік хабарлама (журналға шығады)."""
+    global telemetry_line
+    line = json.dumps(obj)
+    if ble_uart:
+        ble_uart.send(line)
 
 
 def set_us_range(r):
@@ -708,6 +776,7 @@ async def main():
     global ble_uart
     log("servos ok")
     time.sleep_ms(800)                      # серволар тынышталсын
+    load_cfg()                              # сайттан сақталған баптау (cfg.json)
     mpu_init()                              # робот осы кезде қозғалмай тұруы керек (гироскоп калибрленеді)
     if LINK in ("ble", "both"):
         try:
