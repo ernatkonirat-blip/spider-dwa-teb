@@ -1,0 +1,310 @@
+/*
+ * Нақты паук-робот: байланыс (Bluetooth LE / Wi-Fi / Демо) және сайттағы «ми» (DWA / TEB).
+ *
+ * Хаттама — JSON жолдары, әрқайсысы "\n"-мен аяқталады.
+ *   Сайт -> робот:
+ *     {"c":"vw","v":0.05,"w":0.30}   жылдамдық командасы (м/с, рад/с) — автономды режимде
+ *     {"c":"m","k":"F"}               қолмен: F алға, B артқа, L солға, R оңға, S тоқта
+ *     {"c":"spd","v":2}               жүріс жылдамдығы 1..3
+ *     {"c":"act","k":"W"}             әрекет: W сәлем, D би, Z отыр, U тұр
+ *     {"c":"pose","x":0.3,"y":0.3,"th":0}   одометрияны нөлдеу
+ *     {"c":"stop"}                    бәрін тоқтату
+ *   Робот -> сайт (10 Гц):
+ *     {"x":..,"y":..,"th":..,"v":..,"w":..,"us":[0.42,1.10],"sl":12.5,"sr":8.0,"bat":3.92}
+ *
+ * Bluetooth: Nordic UART Service (NUS). Wi-Fi: робот http://IP/bridge көпір бетін ашады,
+ * ол роботпен WebSocket арқылы сөйлеседі және хабарламаларды осы бетке postMessage арқылы береді
+ * (HTTPS беттен http:// мекенжайға тікелей қосылуға браузер рұқсат бермейді).
+ */
+(function () {
+  "use strict";
+  const V = window.V14, R = window.Render, $ = id => document.getElementById(id);
+  const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+  // ===================== Байланыс түрлері =====================
+  class BleLink {
+    constructor(onMsg, onState) { this.onMsg = onMsg; this.onState = onState; this.buf = ""; this.q = Promise.resolve(); this.pending = 0; }
+    async connect() {
+      if (!navigator.bluetooth) throw new Error("Бұл браузерде Web Bluetooth жоқ. Chrome немесе Edge қолданыңыз.");
+      this.onState("wait", "Құрылғы таңдалуда…");
+      this.dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "Spider" }], optionalServices: [NUS] });
+      this.dev.addEventListener("gattserverdisconnected", () => this.onState("off", "Байланыс үзілді"));
+      this.onState("wait", "Қосылуда…");
+      const srv = await this.dev.gatt.connect(), svc = await srv.getPrimaryService(NUS);
+      this.rx = await svc.getCharacteristic(NUS_RX);
+      this.tx = await svc.getCharacteristic(NUS_TX);
+      await this.tx.startNotifications();
+      this.tx.addEventListener("characteristicvaluechanged", e => this.feed(new TextDecoder().decode(e.target.value)));
+      this.onState("on", "Bluetooth: " + (this.dev.name || "SpiderBot"));
+    }
+    feed(s) {
+      this.buf += s; let i;
+      while ((i = this.buf.indexOf("\n")) >= 0) { const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1); if (line) this.onMsg(line); }
+    }
+    send(obj) {
+      if (!this.rx) return;
+      if (obj.c === "vw" && this.pending > 2) return;            // кезек толса, ескі жылдамдық командасын тастаймыз
+      const data = new TextEncoder().encode(JSON.stringify(obj) + "\n");
+      this.pending++;
+      this.q = this.q.then(async () => {
+        for (let i = 0; i < data.length; i += 20) {
+          const chunk = data.slice(i, i + 20);
+          if (this.rx.writeValueWithoutResponse) await this.rx.writeValueWithoutResponse(chunk); else await this.rx.writeValue(chunk);
+        }
+      }).catch(() => {}).finally(() => { this.pending--; });
+    }
+    disconnect() { try { this.dev && this.dev.gatt.connected && this.dev.gatt.disconnect(); } catch (e) {} this.onState("off", "Қосылмаған"); }
+  }
+
+  class WifiLink {
+    constructor(onMsg, onState, ip) { this.onMsg = onMsg; this.onState = onState; this.ip = ip; this.origin = "http://" + ip; }
+    connect() {
+      this.onState("wait", "Көпір терезесі ашылуда…");
+      this.win = window.open(this.origin + "/bridge", "spiderbridge", "width=380,height=260");
+      if (!this.win) throw new Error("Қалқымалы терезеге рұқсат беріңіз (браузер бұғаттады).");
+      this.h = e => {
+        if (e.origin !== this.origin) return;
+        const d = e.data;
+        if (d && d.type === "ready") this.onState("on", "Wi-Fi: " + this.ip);
+        else if (d && d.type === "msg") this.onMsg(d.line);
+        else if (d && d.type === "closed") this.onState("off", "Wi-Fi байланысы үзілді");
+      };
+      window.addEventListener("message", this.h);
+      this.poll = setInterval(() => { if (this.win && this.win.closed) { this.onState("off", "Көпір терезесі жабылды"); this.cleanup(); } }, 1000);
+    }
+    send(obj) { if (this.win && !this.win.closed) this.win.postMessage({ type: "cmd", line: JSON.stringify(obj) }, this.origin); }
+    cleanup() { clearInterval(this.poll); window.removeEventListener("message", this.h); }
+    disconnect() { this.cleanup(); try { this.win && this.win.close(); } catch (e) {} this.onState("off", "Қосылмаған"); }
+  }
+
+  // Виртуалды паук: робот жоқ кезде панельді тексеруге арналған (нақты робот сияқты телеметрия жібереді)
+  class DemoLink {
+    constructor(onMsg, onState, room) {
+      this.onMsg = onMsg; this.onState = onState;
+      this.cfg = V.clone(V.DEFAULTS); this.cfg.ARENA = room.slice();
+      const [W, H] = room;
+      this.world = new V.World(0, this.cfg, false);
+      [[W * 0.35, H * 0.45, 0.08], [W * 0.62, H * 0.7, 0.07]].forEach(([x, y, r]) => this.world.C.push({ x, y, r, m: false, vx: 0, vy: 0 }));
+      this.world.B.push({ cx: W * 0.55, cy: H * 0.25, hw: 0.08, hh: 0.12, m: false });
+      this.per = new V.Perception(this.world, "sensor", V.RNG(5), true, this.cfg); this.per.refreshMap();
+      this.s = { x: 0.3, y: 0.3, th: 0, v: 0, w: 0, phase: 0 }; this.cmd = { v: 0, w: 0 }; this.spd = 2; this.us = [2, 2]; this.k = 0;
+    }
+    connect() {
+      this.onState("on", "Демо: виртуалды паук");
+      this.timer = setInterval(() => this.tick(), 100);
+    }
+    send(o) {
+      const RB = this.cfg.ROBOT, f = [0, 0.4, 0.7, 1][this.spd];
+      if (o.c === "vw") this.cmd = { v: o.v, w: o.w };
+      else if (o.c === "m") this.cmd = { F: { v: RB.vmax * f, w: 0 }, B: { v: RB.vmin, w: 0 }, L: { v: 0, w: RB.wmax * f }, R: { v: 0, w: -RB.wmax * f }, S: { v: 0, w: 0 } }[o.k] || { v: 0, w: 0 };
+      else if (o.c === "spd") this.spd = o.v;
+      else if (o.c === "stop") this.cmd = { v: 0, w: 0 };
+      else if (o.c === "pose") Object.assign(this.s, { x: o.x, y: o.y, th: o.th });
+    }
+    tick() {
+      const RB = this.cfg.ROBOT, dt = 0.1, s = this.s;
+      let [v, w] = V.legLimit(this.cmd.v, this.cmd.w, RB);
+      s.v = V.clamp(v, s.v - RB.av * dt, s.v + RB.av * dt); s.w = V.clamp(w, s.w - RB.aw * dt, s.w + RB.aw * dt);
+      s.th = V.wrap(s.th + s.w * dt); s.x += s.v * Math.cos(s.th) * dt; s.y += s.v * Math.sin(s.th) * dt;
+      const [sl, sr] = V.strides(s.v, s.w, RB);
+      const i = this.k++ % 2, [mx, my, ma] = this.cfg.US.mount[i], c = Math.cos(s.th), sn = Math.sin(s.th);
+      this.us[i] = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * mx - sn * my, s.y + sn * mx + c * my, s.th + ma) + (Math.random() - 0.5) * 0.01);
+      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, us: this.us.slice(), sl, sr, bat: 3.9 }));
+    }
+    disconnect() { clearInterval(this.timer); this.onState("off", "Қосылмаған"); }
+  }
+
+  // ===================== Панель =====================
+  const scene = new R.Scene($("rcv"));
+  let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
+  let cfg, room, world, bot, tel = null, lastTel = 0, rate = 0, rateCnt = 0, rateT = performance.now(), held = null, heldTimer = null;
+
+  function log(s) {
+    const el = $("rlog"), t = new Date().toLocaleTimeString("kk-KZ");
+    el.textContent = (`[${t}] ${s}\n` + el.textContent).slice(0, 8000);
+  }
+  function setupWorld() {
+    cfg = V.clone(window.App ? window.App.getCfg() : V.DEFAULTS);
+    room = [+$("roomW").value || 3, +$("roomH").value || 2]; cfg.ARENA = room;
+    world = new V.World(0, cfg, false);
+    world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
+    const pose = bot ? [bot.x, bot.y, bot.th] : world.start;
+    world.start = pose;
+    bot = new V.Spider(alg, world, [[pose[0], pose[1]], world.goal.slice()], "sensor", V.RNG(1), false, cfg);
+    replanGlobal();
+  }
+  function replanGlobal() {
+    const p = V.astar((x, y) => bot.per.sdfStatic(x, y), [bot.x, bot.y], world.goal, cfg);
+    bot.path = p || [[bot.x, bot.y], world.goal.slice()]; bot.pidx = 0; bot.band = null; bot.tBand = null;
+  }
+
+  function onState(st, txt) {
+    $("linkDot").className = "dot" + (st === "on" ? " on" : st === "wait" ? " wait" : "");
+    $("linkTxt").textContent = txt;
+    const on = st === "on";
+    $("bLink").innerHTML = on || st === "wait" ? '<svg class="i"><use href="#i-unlink"/></svg><span>Ажырату</span>' : '<svg class="i"><use href="#i-link"/></svg><span>Қосылу</span>';
+    if (st === "off") { if (auto) setAuto(false); link = null; }
+    log(txt);
+  }
+
+  function onMsg(line) {
+    let d; try { d = JSON.parse(line); } catch (e) { log("Робот: " + line); return; }
+    if (d.log) { log("Робот: " + d.log); return; }
+    tel = d; rateCnt++;
+    const now = performance.now(), dt = Math.min(0.5, (now - lastTel) / 1000 || 0.1); lastTel = now;
+    if (now - rateT > 1000) { rate = rateCnt * 1000 / (now - rateT); rateCnt = 0; rateT = now; }
+    if (typeof d.x === "number") { bot.x = d.x; bot.y = d.y; bot.th = d.th; }
+    else { bot.th = V.wrap(bot.th + (d.w || 0) * dt); bot.x += (d.v || 0) * Math.cos(bot.th) * dt; bot.y += (d.v || 0) * Math.sin(bot.th) * dt; }
+    bot.v = d.v || 0; bot.wz = d.w || 0; bot.sl = d.sl || 0; bot.sr = d.sr || 0;
+    bot.phase = (bot.phase + 2 * Math.PI * dt / cfg.ROBOT.gait_T * Math.max(Math.abs(bot.sl), Math.abs(bot.sr)) / cfg.ROBOT.stride_max) % (2 * Math.PI);
+    bot.T += dt; world.t += dt;
+    if (Array.isArray(d.us)) d.us.forEach((r, i) => {
+      if (typeof r !== "number") return;
+      const [mx, my, ma] = cfg.US.mount[i], c = Math.cos(bot.th), s = Math.sin(bot.th);
+      bot.us[i] = r;
+      bot.per.integrate(bot.x + c * mx - s * my, bot.y + s * mx + c * my, bot.th + ma, r, world.t);
+    });
+    if (bot.trail.length === 0 || Math.hypot(bot.x - bot.trail[bot.trail.length - 1][0], bot.y - bot.trail[bot.trail.length - 1][1]) > 0.01) bot.trail.push([bot.x, bot.y]);
+    if (bot.trail.length > 3000) bot.trail.shift();
+    if (auto) brain();
+    draw(); telemetry();
+  }
+
+  // Сайттағы «ми»: әр телеметрия келгенде DWA немесе TEB арқылы (v, ω) есептеп, роботқа жібереміз
+  function brain() {
+    if (Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y) < cfg.SIM.goal_tol + 0.02) {
+      link && link.send({ c: "stop" }); setAuto(false); log("Мақсатқа жетті"); return;
+    }
+    bot.alg = alg;
+    bot.maybeReplan();
+    const t0 = performance.now();
+    let [v, w] = alg === "DWA" ? bot.planDWA() : bot.planTEB();
+    if (bot.T < bot.recoverUntil) { v = cfg.ROBOT.vmin; w = 0; }
+    [v, w] = V.legLimit(v, w, cfg.ROBOT);
+    [v, w] = bot.safety(v, w);
+    bot.tp += performance.now() - t0; bot.k++;
+    link && link.send({ c: "vw", v: +v.toFixed(4), w: +w.toFixed(3) });
+    bot.cmd = [v, w];
+  }
+
+  function setAuto(on) {
+    auto = on;
+    $("bAuto").innerHTML = on ? '<svg class="i"><use href="#i-pause"/></svg><span>Тоқтату</span>' : '<svg class="i"><use href="#i-play"/></svg><span>Бастау</span>';
+    if (!on && link) link.send({ c: "vw", v: 0, w: 0 });
+  }
+
+  function draw() {
+    if ($("view-robot").hidden) return;
+    scene.floor();
+    if (link instanceof DemoLink) {                         // демо режимде нақты кедергілерді әлсіз көрсетеміз
+      const g = scene.g; g.save(); g.globalAlpha = .28; scene.obstacles({ B: link.world.B, C: link.world.C, dyn: [], D: [] }, false); g.restore();
+    }
+    scene.path(bot.path, [2, 5], .85);
+    scene.goalStart(world.goal, null, cfg.ROBOT.R);
+    scene.trail(bot.trail, alg);
+    if (tel) scene.cones(bot, bot.us, cfg.US, alg);
+    scene.points(bot.per.pts, world.t, cfg.US.memory, alg);
+    if (auto && alg === "DWA") scene.fan(bot, bot.viz);
+    if (auto && alg === "TEB") scene.band(bot.viz);
+    scene.robot(bot, alg, cfg.ROBOT.R, false);
+  }
+
+  function bar(label, val, max, txt, color, mid) {
+    const u = mid ? V.clamp(val / max, -1, 1) : V.clamp(val / max, 0, 1);
+    const st = mid ? `left:${u >= 0 ? 50 : 50 + 50 * u}%;width:${Math.abs(50 * u)}%` : `left:0;width:${100 * u}%`;
+    return `<div class="bar"><span>${label}</span><div class="track${mid ? " mid" : ""}"><div class="fill" style="${st};background:${color}"></div></div><b>${txt}</b></div>`;
+  }
+  function telemetry() {
+    const t = tel || {}, us = bot.us, rmax = cfg.US.rmax, col = d => d >= rmax - 1e-3 ? "#334155" : d < 0.3 ? "#ef4444" : "#22c55e";
+    const ust = d => d >= rmax - 1e-3 ? "эхо жоқ" : (d * 100).toFixed(0) + " см";
+    $("tele").innerHTML =
+      bar("HC-SR04 сол", us[0], rmax, ust(us[0]), col(us[0])) + bar("HC-SR04 оң", us[1], rmax, ust(us[1]), col(us[1])) +
+      bar("Сол аяқтар", bot.sl || 0, cfg.ROBOT.stride_max, (bot.sl || 0).toFixed(1) + "°", R.COL[alg], true) +
+      bar("Оң аяқтар", bot.sr || 0, cfg.ROBOT.stride_max, (bot.sr || 0).toFixed(1) + "°", R.COL[alg], true) +
+      `<div class="kv"><span>Орны (x, y)</span><b>${bot.x.toFixed(2)}, ${bot.y.toFixed(2)} м</b><span>Бағыты θ</span><b>${(bot.th * 180 / Math.PI).toFixed(0)}°</b>
+       <span>v / ω</span><b>${(bot.v * 100).toFixed(1)} см/с · ${bot.wz.toFixed(2)} рад/с</b>
+       <span>Батарея</span><b>${t.bat ? t.bat.toFixed(2) + " В" : "—"}</b><span>Телеметрия</span><b>${rate.toFixed(1)} Гц</b></div>`;
+    $("autoInfo").innerHTML = `<span>Режим</span><b>${auto ? alg + " (автономды)" : "қолмен / күту"}</b>
+      <span>Мақсатқа дейін</span><b>${(Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y) * 100).toFixed(0)} см</b>
+      <span>Жоспарлау t<sub>p</sub></span><b>${(bot.tp / Math.max(bot.k, 1)).toFixed(2)} мс</b><span>Қайта жоспарлау</span><b>${bot.replans}</b>`;
+  }
+
+  // ===================== Басқару элементтері =====================
+  const notes = {
+    ble: "Bluetooth: Chrome немесе Edge (Windows, Android, macOS). Робот «SpiderBot» атымен көрінеді.",
+    wifi: "Wi-Fi: компьютерді алдымен «SpiderBot» желісіне қос, сосын «Қосылу» бас. Ашылған кішкентай көпір терезесін жаппа.",
+    demo: "Демо: виртуалды паук. Робот жоқ кезде панельді, DWA мен TEB жұмысын тексеруге арналған."
+  };
+  document.querySelectorAll("#linkSeg button").forEach(b => b.onclick = () => {
+    if (link) return;
+    linkType = b.dataset.l; document.querySelectorAll("#linkSeg button").forEach(x => x.classList.toggle("on", x === b));
+    $("wifiBox").hidden = linkType !== "wifi"; $("linkNote").textContent = notes[linkType];
+  });
+  $("bLink").onclick = async () => {
+    if (link) { link.disconnect(); link = null; return; }
+    try {
+      link = linkType === "ble" ? new BleLink(onMsg, onState) : linkType === "wifi" ? new WifiLink(onMsg, onState, $("wifiIp").value.trim()) : new DemoLink(onMsg, onState, room);
+      if (linkType === "demo") { bot.x = 0.3; bot.y = 0.3; bot.th = 0; bot.trail = []; bot.per.pts = []; }
+      await link.connect();
+      link.send({ c: "spd", v: spd });
+    } catch (e) { log("Қате: " + e.message); onState("off", "Қосылмаған"); }
+  };
+  document.querySelectorAll("#algSeg button").forEach(b => b.onclick = () => {
+    alg = b.dataset.a; document.querySelectorAll("#algSeg button").forEach(x => x.classList.toggle("on", x === b)); bot.band = null; draw();
+  });
+  $("bAuto").onclick = () => {
+    if (!link) { log("Алдымен роботқа қосылыңыз (немесе Демо режимін таңдаңыз)"); return; }
+    if (auto) { setAuto(false); return; }
+    world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
+    world.start = [bot.x, bot.y, bot.th];
+    bot.done = false; bot.lastReplan = -9; bot.progT = bot.T; bot.progIdx = 0;
+    replanGlobal(); setAuto(true); log(`Автономды режим: ${alg}, мақсат (${world.goal[0].toFixed(2)}, ${world.goal[1].toFixed(2)})`);
+  };
+  $("bStopAll").onclick = () => { setAuto(false); link && link.send({ c: "stop" }); log("STOP"); };
+  $("bResetPose").onclick = () => {
+    bot.x = 0.3; bot.y = 0.3; bot.th = 0; bot.trail = []; bot.per.pts = [];
+    link && link.send({ c: "pose", x: 0.3, y: 0.3, th: 0 }); replanGlobal(); draw(); log("Одометрия нөлденді: (0.30, 0.30), θ = 0°");
+  };
+  ["roomW", "roomH"].forEach(id => $(id).onchange = () => { setupWorld(); show(); });
+  ["gx", "gy"].forEach(id => $(id).onchange = () => { world.goal = [+$("gx").value, +$("gy").value]; replanGlobal(); draw(); });
+  document.querySelectorAll("#rTools button").forEach(b => b.onclick = () => {
+    tool = b.dataset.tool; document.querySelectorAll("#rTools button").forEach(x => x.classList.toggle("on", x === b));
+    $("rhint").classList.toggle("show", tool === "goal"); $("rcv").style.cursor = tool === "goal" ? "crosshair" : "default";
+  });
+  $("rcv").addEventListener("click", e => {
+    if (tool !== "goal") return;
+    const r = $("rcv").getBoundingClientRect(), [x, y] = scene.toWorld(e.clientX - r.left, e.clientY - r.top);
+    if (x < 0.05 || y < 0.05 || x > room[0] - 0.05 || y > room[1] - 0.05) return;
+    $("gx").value = x.toFixed(2); $("gy").value = y.toFixed(2); world.goal = [x, y]; replanGlobal(); draw();
+  });
+  // Қолмен басқару: басып тұрғанда жүреді, жібергенде тоқтайды
+  document.querySelectorAll(".pad button").forEach(b => {
+    const k = b.dataset.k;
+    const go = e => { e.preventDefault(); if (!link) return; if (auto) setAuto(false); held = k; b.classList.add("on"); link.send({ c: "m", k });
+      clearInterval(heldTimer); if (k !== "S") heldTimer = setInterval(() => link && link.send({ c: "m", k }), 300); };
+    const stop = () => { if (held !== k) return; held = null; clearInterval(heldTimer); b.classList.remove("on"); link && link.send({ c: "m", k: "S" }); };
+    b.addEventListener("pointerdown", e => { b.setPointerCapture(e.pointerId); go(e); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => b.addEventListener(ev, stop));
+  });
+  document.querySelectorAll("#spdSeg button").forEach(b => b.onclick = () => {
+    spd = +b.dataset.s; document.querySelectorAll("#spdSeg button").forEach(x => x.classList.toggle("on", x === b)); link && link.send({ c: "spd", v: spd });
+  });
+  document.querySelectorAll(".acts button").forEach(b => b.onclick = () => { if (!link) return; setAuto(false); link.send({ c: "act", k: b.dataset.a }); });
+  const keymap = { ArrowUp: "F", ArrowDown: "B", ArrowLeft: "L", ArrowRight: "R" };
+  document.addEventListener("keydown", e => {
+    if ($("view-robot").hidden || !keymap[e.code] || e.repeat || /INPUT/.test(document.activeElement.tagName)) return;
+    e.preventDefault(); const b = document.querySelector(`.pad button[data-k="${keymap[e.code]}"]`); b && b.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1 }));
+  });
+  document.addEventListener("keyup", e => {
+    if ($("view-robot").hidden || !keymap[e.code]) return;
+    const b = document.querySelector(`.pad button[data-k="${keymap[e.code]}"]`); b && b.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && link && !auto) link.send({ c: "m", k: "S" }); });
+
+  function show() { scene.fit(room[0], room[1]); draw(); telemetry(); }
+  window.addEventListener("resize", () => { if (!$("view-robot").hidden) show(); });
+
+  setupWorld();
+  log("Панель дайын. Байланыс түрін таңдап, «Қосылу» батырмасын бас.");
+  window.RobotPanel = { show };
+})();

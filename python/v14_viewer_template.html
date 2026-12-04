@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>СӨЖ №3 · 14-нұсқа · DWA және TEB · Паук-робот</title>
+<style>
+:root{
+  --bg:#0b1020; --panel:#121a2e; --panel2:#18223a; --line:#24304d; --text:#e6ebf5; --mute:#8b97b3;
+  --dwa:#4f8cff; --teb:#ff8a3d; --ok:#22c55e; --bad:#ef4444; --warn:#f59e0b; --dyn:#a855f7;
+  --floor:#f4f6fa; --grid:#e2e7ef; --obs:#475569; --unk:#d97706;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;min-height:100vh}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header{display:flex;align-items:center;gap:18px;padding:14px 22px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#111a30,#0e1528);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--dwa),var(--teb));display:grid;place-items:center;color:#fff}
+.logo svg{width:24px;height:24px}
+.brand h1{font-size:16px;font-weight:650;letter-spacing:.2px}
+.brand p{font-size:12px;color:var(--mute);max-width:640px}
+.tabs{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;margin-left:auto}
+.tabs button{border:0;background:transparent;color:var(--mute);padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px;font-weight:600}
+.tabs button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mute);border:1px solid var(--line);padding:6px 10px;border-radius:999px}
+.badge b{color:var(--text);font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;padding:16px 22px;align-items:start}
+.leftcol{display:flex;flex-direction:column;gap:16px;min-width:0}
+.chgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:900px){.chgrid{grid-template-columns:1fr}}
+@media(max-width:1180px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.card h2{font-size:13px;font-weight:650;color:var(--mute);text-transform:uppercase;letter-spacing:.6px;display:flex;align-items:center;gap:8px}
+.stage{padding:14px}
+.stage-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+.stage-top .t{font-size:17px;font-weight:650}
+.stage-top .s{font-size:12.5px;color:var(--mute)}
+.clock{font:600 22px/1 ui-monospace,Consolas,monospace;color:var(--text)}
+.clock small{font-size:12px;color:var(--mute);font-weight:500}
+.canvas-wrap{position:relative;border-radius:10px;overflow:hidden;background:var(--floor)}
+#cv{display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:12px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:10px;border-radius:3px;display:inline-block}
+.player{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;font:inherit;font-size:13px;font-weight:600}
+.btn:hover{border-color:#3a4a72}
+.btn.primary{background:var(--dwa);border-color:var(--dwa);color:#fff;min-width:96px}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:var(--panel2);color:var(--mute);height:34px;padding:0 10px;cursor:pointer;font:inherit;font-size:12.5px;font-weight:600}
+.seg button.on{background:#25335a;color:var(--text)}
+input[type=range]{flex:1;min-width:160px;accent-color:var(--dwa)}
+.side{display:flex;flex-direction:column;gap:16px}
+.robot{padding:14px}
+.rhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.rname{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px}
+.rname i{width:12px;height:12px;border-radius:50%}
+.rname small{font-weight:500;color:var(--mute);font-size:12px}
+.pill{font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:999px;display:inline-flex;align-items:center;gap:5px}
+.pill.run{background:#1d2b4d;color:#9db8ff}.pill.ok{background:#0f3a26;color:#5ee69a}.pill.bad{background:#451a1a;color:#ff8b8b}.pill.col{background:#4a2a07;color:#ffc46b}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.m{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+.m span{display:block;font-size:11px;color:var(--mute)}
+.m b{font:650 15px/1.3 ui-monospace,Consolas,monospace}
+.hw{display:grid;grid-template-columns:96px 1fr;gap:12px;margin-top:10px;align-items:center}
+.mini{width:96px;height:96px;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
+.bars{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--mute)}
+.bar{display:grid;grid-template-columns:86px 1fr 58px;align-items:center;gap:6px;white-space:nowrap}
+.vw{font:600 12px ui-monospace,Consolas,monospace;color:var(--text);margin-top:2px}
+.track{height:7px;background:#0d1426;border-radius:4px;position:relative;overflow:hidden}
+.fill{position:absolute;top:0;bottom:0;border-radius:4px}
+.track.mid::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#3b4a70}
+.bar b{font:600 11.5px ui-monospace,Consolas,monospace;color:var(--text);text-align:right}
+.layers{padding:14px}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);color:var(--mute);border-radius:999px;padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;user-select:none}
+.chip.on{color:var(--text);border-color:#3c5694;background:#1b2850}
+.chip svg{width:14px;height:14px}
+.charts{padding:14px}
+.charts canvas{width:100%;height:110px;display:block;margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:9px}
+.full{grid-column:1/-1}
+.batch{padding:16px}
+.bhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mute);font-weight:600;font-size:12px}
+td:first-child,th:first-child{text-align:left}
+td.best{color:#5ee69a;font-weight:700}
+th.dwa{color:var(--dwa)} th.teb{color:var(--teb)}
+.tablewrap{overflow-x:auto}
+.note{font-size:12px;color:var(--mute);margin-top:10px}
+details{padding:14px 16px}
+summary{cursor:pointer;font-weight:650;color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.6px}
+.params{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:12px;font-size:12.5px}
+.params div{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;display:flex;justify-content:space-between;gap:8px}
+.params span{color:var(--mute)} .params b{font-family:ui-monospace,Consolas,monospace;font-weight:600}
+footer{padding:6px 22px 20px;color:var(--mute);font-size:12px}
+.kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--text)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 9 9 9"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><path d="M12 12 L19 5"/><path d="M5 19a10 10 0 0 1 0-14"/><path d="M8.5 15.5a5 5 0 0 1 0-7"/><circle cx="12" cy="12" r="1.5"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></symbol>
+  <symbol id="i-fan" viewBox="0 0 24 24"><path d="M4 20 L10 4"/><path d="M4 20 L16 6"/><path d="M4 20 L20 12"/></symbol>
+  <symbol id="i-band" viewBox="0 0 24 24"><path d="M3 18c4-10 8 4 12-6s5-4 6-6"/><circle cx="3" cy="18" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="21" cy="6" r="1.5"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="8" r="1.6"/><circle cx="12" cy="6" r="1.6"/><circle cx="18" cy="9" r="1.6"/><circle cx="9" cy="15" r="1.6"/><circle cx="16" cy="16" r="1.6"/></symbol>
+  <symbol id="i-trail" viewBox="0 0 24 24"><path d="M3 20c3-1 4-6 8-7s6-5 10-9"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="2" x2="9" y2="5"/><line x1="15" y1="2" x2="15" y2="5"/><line x1="9" y1="19" x2="9" y2="22"/><line x1="15" y1="19" x2="15" y2="22"/></symbol>
+  <symbol id="i-spider" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8" rx="2"/><path d="M8 9 4 5 2 7"/><path d="M16 9l4-4 2 2"/><path d="M8 15l-4 4-2-2"/><path d="M16 15l4 4 2-2"/></symbol>
+</svg>
+
+<header>
+  <div class="brand">
+    <div class="logo"><svg class="i" style="width:24px;height:24px"><use href="#i-spider"/></svg></div>
+    <div>
+      <h1>СӨЖ №3 · 14-нұсқа: DWA және TEB алгоритмдері</h1>
+      <p>Төрт аяқты паук-робот · ESP32 · 8 × SG90 · 2 × HC-SR04 · жергілікті навигация және динамикалық кедергілерді айналып өту</p>
+    </div>
+  </div>
+  <div class="tabs" id="tabs"></div>
+</header>
+
+<main>
+  <div class="leftcol">
+  <section class="card stage">
+    <div class="stage-top">
+      <div><div class="t" id="scTitle"></div><div class="s" id="scSub"></div></div>
+      <div style="display:flex;align-items:center;gap:14px">
+        <span class="badge"><svg class="i" style="width:14px;height:14px"><use href="#i-radar"/></svg>Қабылдау: <b id="modeTxt"></b></span>
+        <div class="clock"><span id="clock">0.0</span> <small>с</small></div>
+      </div>
+    </div>
+    <div class="canvas-wrap"><canvas id="cv"></canvas></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--dwa)"></i>DWA роботы</span>
+      <span><i class="sw" style="background:var(--teb)"></i>TEB роботы</span>
+      <span><i class="sw" style="background:var(--obs)"></i>Картадағы кедергі</span>
+      <span><i class="sw" style="background:repeating-linear-gradient(45deg,var(--unk) 0 3px,#f3c58a 3px 6px)"></i>Картада жоқ кедергі</span>
+      <span><i class="sw" style="background:var(--dyn)"></i>Қозғалмалы нысан</span>
+      <span><i class="sw" style="background:#16a34a;height:3px"></i>A* глобалды маршрут</span>
+    </div>
+    <div class="player">
+      <button class="btn primary" id="bPlay"><svg class="i"><use href="#i-pause"/></svg><span>Тоқтату</span></button>
+      <button class="btn" id="bRestart" title="Басынан"><svg class="i"><use href="#i-restart"/></svg></button>
+      <button class="btn" id="bPrev" title="Бір кадр артқа"><svg class="i"><use href="#i-prev"/></svg></button>
+      <button class="btn" id="bNext" title="Бір кадр алға"><svg class="i"><use href="#i-next"/></svg></button>
+      <div class="seg" id="speed"></div>
+      <input type="range" id="scrub" min="0" max="1" value="0">
+    </div>
+  </section>
+  <section class="card charts">
+    <h2><svg class="i" style="width:15px;height:15px"><use href="#i-chart"/></svg>Уақыт бойынша графиктер</h2>
+    <div class="chgrid">
+      <div><div class="note" style="margin:6px 0 0">Сызықтық жылдамдық v, см/с</div><canvas id="chV"></canvas></div>
+      <div><div class="note" style="margin:6px 0 0">Бұрыштық жылдамдық ω, рад/с</div><canvas id="chW"></canvas></div>
+      <div><div class="note" style="margin:6px 0 0">Ең жақын кедергіге дейін, см (0 = соқтығысу)</div><canvas id="chC"></canvas></div>
+    </div>
+  </section>
+  </div>
+
+  <aside class="side">
+    <div class="card robot" id="card-DWA"></div>
+    <div class="card robot" id="card-TEB"></div>
+    <div class="card layers">
+      <h2><svg class="i" style="width:15px;height:15px"><use href="#i-layers"/></svg>Көрсетілетін қабаттар</h2>
+      <div class="chips" id="chips"></div>
+    </div>
+  </aside>
+
+  <section class="card batch full" id="batchCard" style="display:none">
+    <div class="bhead">
+      <h2><svg class="i" style="width:15px;height:15px"><use href="#i-table"/></svg><span id="batchTitle">Тәжірибелер сериясы</span></h2>
+      <div class="seg" id="batchMode"></div>
+    </div>
+    <div class="tablewrap"><table id="batchTable"></table></div>
+    <div class="note">Әр сценарийде бастапқы орын, картада жоқ кедергілердің орны, қозғалмалы нысандардың жылдамдығы мен фазасы, сенсор шуы және аяқтың тайғанауы кездейсоқ өзгертілді. Жасылмен әр сценарийдегі жақсы мән белгіленген.</div>
+  </section>
+
+  <details class="card full">
+    <summary>Модель параметрлері</summary>
+    <div class="params" id="params"></div>
+    <div class="note">Параметрлерді өзгерту үшін v14_spider_sim.py файлының басындағы ROBOT, US, DWA, TEB сөздіктерін түзетіп, скриптті қайта іске қосыңыз.</div>
+  </details>
+</main>
+<footer>Пернелер: <span class="kbd">Space</span> бастау/тоқтату · <span class="kbd">←</span> <span class="kbd">→</span> кадр · <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> сценарий · Жасалған уақыты: <span id="gen"></span></footer>
+
+<script>
+const DATA = /*__DATA__*/null;
+const ALGS = ["DWA","TEB"];
+const COL = {DWA:"#4f8cff", TEB:"#ff8a3d"};
+const COL_SOFT = {DWA:"rgba(79,140,255,", TEB:"rgba(255,138,61,"};
+const M = DATA.meta, RB = M.robot, US = M.us;
+const $ = id => document.getElementById(id);
+
+let sid = M.default, idx = 0, playing = true, speed = 1, timer = null;
+const layers = {cones:true, fan:true, band:true, pts:true, path:true, trail:true, dynpath:true};
+const show = {DWA:true, TEB:true};
+
+// ---------- алдын ала есептеу ----------
+const PRE = {};
+for (const k in DATA.scen) {
+  const S = DATA.scen[k], F = S.frames;
+  const P = {pathAt:{}, ser:{}};
+  for (const a of ALGS) {
+    let cur = S.path; P.pathAt[a] = []; P.ser[a] = {v:[], w:[], c:[], t:[]};
+    for (const f of F) {
+      if (f[a].gp) cur = f[a].gp;
+      P.pathAt[a].push(cur);
+      P.ser[a].t.push(f.t); P.ser[a].v.push(f[a].v*100); P.ser[a].w.push(f[a].w); P.ser[a].c.push(Math.min(f[a].c*100, 60));
+    }
+  }
+  PRE[k] = P;
+}
+
+// ---------- интерфейс ----------
+const tabs = $("tabs");
+for (const k in DATA.scen) {
+  const b = document.createElement("button");
+  b.textContent = {"1":"S1 · Қойма","2":"S2 · Динамикалық","3":"S3 · Тар өткел"}[k] || ("S" + k);
+  b.title = DATA.scen[k].title; b.dataset.k = k;
+  b.onclick = () => setScenario(k); tabs.appendChild(b);
+}
+$("modeTxt").textContent = M.mode === "sensor" ? "2 × HC-SR04 + карта" : "идеал (бәрін көреді)";
+$("gen").textContent = M.generated;
+
+const sp = $("speed");
+for (const s of [1,2,4,8]) {
+  const b = document.createElement("button"); b.textContent = s + "×"; b.dataset.s = s;
+  b.onclick = () => { speed = s; [...sp.children].forEach(x => x.classList.toggle("on", +x.dataset.s === s)); };
+  sp.appendChild(b);
+}
+sp.children[0].classList.add("on");
+
+const chipDefs = [
+  ["DWA","DWA роботы","i-spider"],["TEB","TEB роботы","i-spider"],
+  ["cones","Сенсор конустары","i-radar"],["pts","Сенсор нүктелері","i-dots"],["fan","DWA кандидаттары","i-fan"],
+  ["band","TEB таспасы","i-band"],["path","Глобалды маршрут","i-route"],["trail","Жүрген ізі","i-trail"],["dynpath","Нысандар жолы","i-route"]];
+for (const [key, label, icon] of chipDefs) {
+  const c = document.createElement("span"); c.className = "chip on";
+  c.innerHTML = `<svg class="i"><use href="#${icon}"/></svg>${label}`;
+  c.onclick = () => {
+    if (key in show) show[key] = !show[key]; else layers[key] = !layers[key];
+    c.classList.toggle("on"); render();
+  };
+  $("chips").appendChild(c);
+}
+
+for (const a of ALGS) {
+  $("card-"+a).innerHTML = `
+  <div class="rhead">
+    <div class="rname"><i style="background:${COL[a]}"></i>${a}<small>${a==="DWA"?"Dynamic Window Approach":"Timed Elastic Band"}</small></div>
+    <span class="pill run" id="st-${a}">Жүруде</span>
+  </div>
+  <div class="metrics">
+    <div class="m"><span>Маршрут L</span><b id="${a}-L">0</b></div>
+    <div class="m"><span>Уақыт T<sub>m</sub></span><b id="${a}-T">0</b></div>
+    <div class="m"><span>Жоспарлау t<sub>p</sub></span><b id="${a}-tp">0</b></div>
+    <div class="m"><span>d<sub>min</sub></span><b id="${a}-dm">0</b></div>
+    <div class="m"><span>Соқтығысу N<sub>c</sub></span><b id="${a}-nc">0</b></div>
+    <div class="m"><span>Мақсатқа e<sub>g</sub></span><b id="${a}-eg">0</b></div>
+  </div>
+  <div class="hw">
+    <canvas class="mini" id="mini-${a}" width="192" height="192"></canvas>
+    <div class="bars">
+      <div class="bar"><span>Сол аяқтар</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0°</b></div>
+      <div class="bar"><span>Оң аяқтар</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0°</b></div>
+      <div class="bar"><span>HC-SR04 сол</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
+      <div class="bar"><span>HC-SR04 оң</span><div class="track"><div class="fill" id="${a}-ur"></div></div><b id="${a}-uR">—</b></div>
+      <div class="vw" id="${a}-vw">0</div>
+    </div>
+  </div>`;
+}
+
+// параметрлер
+const PL = [
+  ["Соқтығысу радиусы R", RB.R+" м"],["Аяқтар арасы b", RB.b+" м"],["v max", RB.vmax+" м/с"],["v min (артқа)", RB.vmin+" м/с"],
+  ["ω max", RB.wmax+" рад/с"],["Үдеу a_v", RB.av+" м/с²"],["Бұрыштық үдеу a_ω", RB.aw+" рад/с²"],["Иық қадамы (HIP_SWING)", RB.stride_max+"°"],
+  ["Қадам циклі", RB.gait_T+" с"],["Басқару кезеңі dt", M.sim.dt+" с"],["HC-SR04 конусы", (US.fov*180/Math.PI).toFixed(0)+"°"],
+  ["HC-SR04 диапазоны", US.rmin+"–"+US.rmax+" м"],["Сенсор шуы σ", US.noise*100+" см"],["Нүктелер жады", US.memory+" с"],
+  ["DWA іріктеу", M.dwa.nv+" × "+M.dwa.nw],["DWA болжау горизонты", M.dwa.horizon+" с"],["DWA салмақтары α/β/γ/δ", [M.dwa.alpha,M.dwa.beta,M.dwa.gamma,M.dwa.delta].join(" / ")],
+  ["TEB нүктелер саны", M.teb.n],["TEB ұзындығы", M.teb.lookahead+" м"],["TEB итерациялары", M.teb.iters],["TEB қауіпсіз қашықтық", M.teb.d_safe+" м"]];
+$("params").innerHTML = PL.map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("");
+
+// ---------- канвас ----------
+const cv = $("cv"), ctx = cv.getContext("2d");
+let SC = 1, PAD = 26, W0 = 3, H0 = 2, DPR = 1;
+function resize() {
+  const S = DATA.scen[sid]; W0 = S.arena[0]; H0 = S.arena[1];
+  const w = cv.parentElement.clientWidth; DPR = window.devicePixelRatio || 1;
+  SC = (w - 2*PAD) / W0;
+  const h = H0*SC + 2*PAD;
+  cv.width = w*DPR; cv.height = h*DPR; cv.style.height = h + "px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  for (const id of ["chV","chW","chC"]) { const c=$(id); c.width=c.clientWidth*DPR; c.height=c.clientHeight*DPR; }
+  render();
+}
+const X = x => PAD + x*SC, Y = y => PAD + (H0 - y)*SC;
+
+function hatch() {
+  const p = document.createElement("canvas"); p.width = p.height = 8;
+  const g = p.getContext("2d"); g.fillStyle = "#f3c58a"; g.fillRect(0,0,8,8);
+  g.strokeStyle = "#d97706"; g.lineWidth = 3; g.beginPath(); g.moveTo(-2,10); g.lineTo(10,-2); g.stroke();
+  g.beginPath(); g.moveTo(6,10); g.lineTo(10,6); g.stroke(); g.beginPath(); g.moveTo(-2,2); g.lineTo(2,-2); g.stroke();
+  return ctx.createPattern(p, "repeat");
+}
+let HATCH = null;
+
+function drawFloor(S) {
+  ctx.fillStyle = "#e9edf3"; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.fillStyle = "#f7f8fb"; ctx.fillRect(X(0), Y(H0), W0*SC, H0*SC);
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= W0 + 1e-6; x += 0.25) {
+    ctx.strokeStyle = Math.abs(x % 1) < 1e-6 ? "#cfd6e2" : "#e4e8ef";
+    ctx.beginPath(); ctx.moveTo(X(x), Y(0)); ctx.lineTo(X(x), Y(H0)); ctx.stroke();
+  }
+  for (let y = 0; y <= H0 + 1e-6; y += 0.25) {
+    ctx.strokeStyle = Math.abs(y % 1) < 1e-6 ? "#cfd6e2" : "#e4e8ef";
+    ctx.beginPath(); ctx.moveTo(X(0), Y(y)); ctx.lineTo(X(W0), Y(y)); ctx.stroke();
+  }
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 3; ctx.strokeRect(X(0), Y(H0), W0*SC, H0*SC);
+  ctx.fillStyle = "#64748b"; ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "center";
+  for (let x = 0; x <= W0; x += 0.5) ctx.fillText(x.toFixed(1), X(x), Y(0) + 16);
+  ctx.textAlign = "right";
+  for (let y = 0.5; y <= H0; y += 0.5) ctx.fillText(y.toFixed(1), X(0) - 6, Y(y) + 4);
+  ctx.textAlign = "left"; ctx.fillText("м", X(W0) + 4, Y(0) + 16);
+}
+
+function drawObstacles(S, f) {
+  for (const [cx,cy,hw,hh,m] of S.boxes) {
+    ctx.fillStyle = m ? "#475569" : HATCH;
+    roundRect(X(cx-hw), Y(cy+hh), 2*hw*SC, 2*hh*SC, 3); ctx.fill();
+    if (!m) { ctx.strokeStyle = "#b45309"; ctx.lineWidth = 1.5; ctx.stroke(); }
+  }
+  for (const [x,y,r,m] of S.circles) {
+    ctx.beginPath(); ctx.arc(X(x), Y(y), r*SC, 0, 2*Math.PI);
+    ctx.fillStyle = m ? "#475569" : HATCH; ctx.fill();
+    if (!m) { ctx.strokeStyle = "#b45309"; ctx.lineWidth = 1.5; ctx.stroke(); }
+  }
+  if (layers.dynpath) for (const [ax,ay,bx,by] of S.dyn) {
+    ctx.setLineDash([6,6]); ctx.strokeStyle = "rgba(168,85,247,.45)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(X(ax),Y(ay)); ctx.lineTo(X(bx),Y(by)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  f.d.forEach(([x,y], i) => {
+    const r = S.dyn[i][4];
+    const g = ctx.createRadialGradient(X(x)-r*SC*.3, Y(y)-r*SC*.3, 2, X(x), Y(y), r*SC);
+    g.addColorStop(0, "#c084fc"); g.addColorStop(1, "#7e22ce");
+    ctx.beginPath(); ctx.arc(X(x), Y(y), r*SC, 0, 2*Math.PI); ctx.fillStyle = g; ctx.fill();
+    // жылдамдық бағыты
+    const prev = DATA.scen[sid].frames[Math.max(0, idx-1)].d[i];
+    const dx = x - prev[0], dy = y - prev[1], n = Math.hypot(dx,dy);
+    if (n > 1e-5) {
+      const ux = dx/n, uy = dy/n, L = r + 0.07;
+      arrow(X(x+ux*r*0.2), Y(y+uy*r*0.2), X(x+ux*L), Y(y+uy*L), "#7e22ce");
+    }
+  });
+}
+
+function drawGoal(S) {
+  const [gx, gy] = S.goal;
+  for (let k = 3; k >= 1; k--) {
+    ctx.beginPath(); ctx.arc(X(gx), Y(gy), (0.02 + 0.03*k)*SC, 0, 2*Math.PI);
+    ctx.fillStyle = `rgba(22,163,74,${0.08*k})`; ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(X(gx), Y(gy), 0.025*SC, 0, 2*Math.PI); ctx.fillStyle = "#16a34a"; ctx.fill();
+  ctx.fillStyle = "#14532d"; ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("Мақсат", X(gx), Y(gy) - 0.11*SC);
+  const [sx, sy] = S.start;
+  ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.setLineDash([3,3]);
+  ctx.beginPath(); ctx.arc(X(sx), Y(sy), RB.R*SC, 0, 2*Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#334155"; ctx.fillText("Старт", X(sx), Y(sy) + RB.R*SC + 14);
+}
+
+function drawPath(a) {
+  const P = PRE[sid].pathAt[a][idx];
+  ctx.strokeStyle = a === "DWA" ? "rgba(22,163,74,.85)" : "rgba(22,163,74,.55)";
+  ctx.lineWidth = 2; ctx.setLineDash(a === "DWA" ? [2,5] : [8,5]);
+  ctx.beginPath(); P.forEach(([x,y],i) => i ? ctx.lineTo(X(x),Y(y)) : ctx.moveTo(X(x),Y(y))); ctx.stroke(); ctx.setLineDash([]);
+}
+
+function drawTrail(a) {
+  const F = DATA.scen[sid].frames;
+  ctx.strokeStyle = COL[a]; ctx.lineWidth = 2.6; ctx.lineJoin = "round";
+  ctx.beginPath();
+  for (let k = 0; k <= idx; k++) { const r = F[k][a]; k ? ctx.lineTo(X(r.x),Y(r.y)) : ctx.moveTo(X(r.x),Y(r.y)); }
+  ctx.stroke();
+}
+
+function drawPoints(a) {
+  const F = DATA.scen[sid].frames, t = F[idx].t;
+  for (let k = idx; k >= 0 && F[k].t > t - US.memory; k--) {
+    const age = (t - F[k].t) / US.memory;
+    ctx.fillStyle = COL_SOFT[a] + (0.95 - 0.75*age).toFixed(2) + ")";
+    for (const [x,y] of F[k][a].hit) { ctx.beginPath(); ctx.arc(X(x), Y(y), 3, 0, 2*Math.PI); ctx.fill(); }
+  }
+}
+
+function drawCones(a, r) {
+  const c = Math.cos(r.th), s = Math.sin(r.th);
+  US.mount.forEach(([mx,my,ma], i) => {
+    const ox = r.x + c*mx - s*my, oy = r.y + s*mx + c*my, ang = r.th + ma;
+    const d = r.us[i], echo = d < US.rmax - 1e-3, L = Math.min(d, 1.2);
+    ctx.beginPath(); ctx.moveTo(X(ox), Y(oy));
+    ctx.arc(X(ox), Y(oy), L*SC, -(ang + US.fov/2), -(ang - US.fov/2));
+    ctx.closePath();
+    const g = ctx.createRadialGradient(X(ox), Y(oy), 0, X(ox), Y(oy), L*SC);
+    g.addColorStop(0, COL_SOFT[a] + ".28)"); g.addColorStop(1, COL_SOFT[a] + ".04)");
+    ctx.fillStyle = g; ctx.fill();
+    if (echo && d <= 1.2) {
+      ctx.beginPath(); ctx.arc(X(ox), Y(oy), d*SC, -(ang + US.fov/2), -(ang - US.fov/2));
+      ctx.strokeStyle = COL[a]; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+  });
+}
+
+function drawFan(r) {
+  if (!r.fan) return;
+  for (const tr of r.fan) {
+    const ok = tr[0];
+    ctx.strokeStyle = ok ? "rgba(79,140,255,.35)" : "rgba(239,68,68,.35)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(X(r.x), Y(r.y));
+    for (let i = 1; i < tr.length; i += 2) ctx.lineTo(X(tr[i]), Y(tr[i+1]));
+    ctx.stroke();
+  }
+  if (r.best && r.best.length) {
+    ctx.strokeStyle = "#1d4ed8"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(X(r.x), Y(r.y));
+    for (let i = 0; i < r.best.length; i += 2) ctx.lineTo(X(r.best[i]), Y(r.best[i+1]));
+    ctx.stroke();
+  }
+}
+
+function drawBand(r) {
+  if (!r.band) return;
+  const B = r.band, T = B[B.length-1][2] || 1;
+  ctx.strokeStyle = "rgba(234,88,12,.75)"; ctx.lineWidth = 2;
+  ctx.beginPath(); B.forEach(([x,y],i) => i ? ctx.lineTo(X(x),Y(y)) : ctx.moveTo(X(x),Y(y))); ctx.stroke();
+  B.forEach(([x,y,t], i) => {
+    const u = t / T;
+    ctx.beginPath(); ctx.arc(X(x), Y(y), i === 0 || i === B.length-1 ? 4.5 : 3.6, 0, 2*Math.PI);
+    ctx.fillStyle = `hsl(${28 + 22*u}, 95%, ${50 + 12*u}%)`; ctx.fill();
+    ctx.strokeStyle = "#7c2d12"; ctx.lineWidth = 1; ctx.stroke();
+  });
+  const [lx, ly, lt] = B[B.length-1];
+  ctx.fillStyle = "#9a3412"; ctx.font = "600 11px ui-monospace, Consolas, monospace"; ctx.textAlign = "left";
+  ctx.fillText("t=" + lt.toFixed(1) + " с", X(lx) + 7, Y(ly) - 6);
+}
+
+// Паук-робот: дене, 4 аяқ (иық + тізе), алдында екі HC-SR04
+function drawSpider(g, x, y, th, ph, sl, sr, color, sc, faded) {
+  g.save(); g.translate(x, y); g.rotate(-th); g.globalAlpha = faded ? .35 : 1;
+  const k = sc; // м -> px
+  // аяқтар
+  const legs = [ // [hipX, hipY, restAngle, side, pair]
+    [ 0.035,  0.03,  Math.PI*0.28, "L", 0], [ 0.035, -0.03, -Math.PI*0.28, "R", 1],
+    [-0.035,  0.03,  Math.PI*0.72, "L", 1], [-0.035, -0.03, -Math.PI*0.72, "R", 0]];
+  for (const [hx, hy, rest, side, pair] of legs) {
+    const stride = (side === "L" ? sl : sr) * Math.PI / 180;
+    const p = ph + (pair ? Math.PI : 0);
+    const swing = stride * Math.sin(p);
+    const lift = Math.max(0, Math.cos(p));
+    const a = side === "L" ? rest - swing : rest + swing;   // алға қадам: аяқ +x жаққа бұрылады
+    const L1 = 0.045, L2 = 0.035 * (1 - 0.35*lift);
+    const kx = hx + Math.cos(a)*L1, ky = hy + Math.sin(a)*L1;
+    const fx = kx + Math.cos(a)*L2, fy = ky + Math.sin(a)*L2;
+    g.strokeStyle = "#1e293b"; g.lineCap = "round";
+    g.lineWidth = 0.016*k; g.beginPath(); g.moveTo(hx*k, -hy*k); g.lineTo(kx*k, -ky*k); g.stroke();
+    g.lineWidth = 0.011*k; g.strokeStyle = lift > .2 ? "#64748b" : "#0f172a";
+    g.beginPath(); g.moveTo(kx*k, -ky*k); g.lineTo(fx*k, -fy*k); g.stroke();
+    g.fillStyle = "#2563eb"; g.fillRect((hx-0.011)*k, (-hy-0.008)*k, 0.022*k, 0.016*k);   // SG90
+    g.beginPath(); g.arc(fx*k, -fy*k, 0.0065*k, 0, 2*Math.PI); g.fillStyle = lift > .2 ? "#94a3b8" : "#0f172a"; g.fill();
+  }
+  // дене
+  g.fillStyle = color; roundRectG(g, -0.05*k, -0.04*k, 0.1*k, 0.08*k, 0.014*k); g.fill();
+  g.strokeStyle = "rgba(15,23,42,.55)"; g.lineWidth = 1.2; g.stroke();
+  g.fillStyle = "rgba(15,23,42,.55)"; g.fillRect(-0.03*k, -0.022*k, 0.045*k, 0.044*k);                 // ESP32
+  g.fillStyle = "#ef4444"; g.beginPath(); g.arc(-0.012*k, 0, 0.004*k, 0, 2*Math.PI); g.fill();
+  // HC-SR04 (екеуі, ±20°)
+  for (const s of [1, -1]) {
+    g.save(); g.translate(0.062*k, -s*0.03*k); g.rotate(-s*0.35);
+    g.fillStyle = "#0e7490"; g.fillRect(-0.006*k, -0.016*k, 0.012*k, 0.032*k);
+    g.fillStyle = "#cbd5e1";
+    g.beginPath(); g.arc(0.004*k, -0.008*k, 0.0055*k, 0, 2*Math.PI); g.fill();
+    g.beginPath(); g.arc(0.004*k,  0.008*k, 0.0055*k, 0, 2*Math.PI); g.fill();
+    g.restore();
+  }
+  g.restore();
+}
+
+function render() {
+  const S = DATA.scen[sid], F = S.frames, f = F[idx];
+  if (!HATCH) HATCH = hatch();
+  drawFloor(S);
+  if (layers.path) for (const a of ALGS) if (show[a]) drawPath(a);
+  drawObstacles(S, f);
+  drawGoal(S);
+  for (const a of ALGS) if (show[a]) {
+    const r = f[a];
+    if (layers.trail) drawTrail(a);
+    if (!r.done && layers.cones) drawCones(a, r);
+    if (layers.pts) drawPoints(a);
+    if (!r.done && a === "DWA" && layers.fan) drawFan(r);
+    if (!r.done && a === "TEB" && layers.band) drawBand(r);
+  }
+  for (const a of ALGS) if (show[a]) {
+    const r = f[a];
+    if (r.c < 0) { ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), (RB.R + 0.02)*SC, 0, 2*Math.PI); ctx.fillStyle = "rgba(239,68,68,.25)"; ctx.fill(); }
+    ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), RB.R*SC, 0, 2*Math.PI); ctx.strokeStyle = COL_SOFT[a] + ".55)"; ctx.lineWidth = 1.2; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]);
+    drawSpider(ctx, X(r.x), Y(r.y), r.th, r.ph, r.sl, r.sr, COL[a], SC, false);
+  }
+  $("clock").textContent = f.t.toFixed(1);
+  $("scrub").value = idx;
+  updatePanels(f);
+  drawCharts();
+}
+
+function setStatus(a, r) {
+  const el = $("st-"+a);
+  if (r.done) { el.className = "pill " + (r.ok ? "ok" : "bad"); el.textContent = r.ok ? "Мақсатқа жетті" : (r.m[5] < 0.07 ? "Жетті, соқтығысу болды" : "Уақыт бітті"); }
+  else if (r.c < 0) { el.className = "pill col"; el.textContent = "Соқтығысу"; }
+  else { el.className = "pill run"; el.textContent = "Жүруде"; }
+}
+
+function updatePanels(f) {
+  for (const a of ALGS) {
+    const r = f[a], m = r.m;
+    $(a+"-L").textContent = m[0].toFixed(2) + " м";
+    $(a+"-T").textContent = m[1].toFixed(1) + " с";
+    $(a+"-tp").textContent = m[2].toFixed(2) + " мс";
+    $(a+"-dm").textContent = (m[3]*100).toFixed(1) + " см";
+    $(a+"-nc").textContent = m[4];
+    $(a+"-eg").textContent = (m[5]*100).toFixed(1) + " см";
+    setStatus(a, r);
+    const sm = RB.stride_max;
+    for (const [side, val] of [["l", r.sl], ["r", r.sr]]) {
+      const el = $(a+"-b"+side), u = Math.max(-1, Math.min(1, val/sm));
+      el.style.background = COL[a];
+      el.style.left = (u >= 0 ? 50 : 50 + 50*u) + "%"; el.style.width = Math.abs(50*u) + "%";
+      $(a+"-s"+side).textContent = val.toFixed(1) + "°";
+    }
+    for (const [i, id, lab] of [[0, "ul", "uL"], [1, "ur", "uR"]]) {
+      const d = r.us[i], echo = d < US.rmax - 1e-3;
+      const el = $(a+"-"+id); el.style.left = "0"; el.style.width = (echo ? Math.min(1, d/US.rmax)*100 : 100) + "%";
+      el.style.background = echo ? (d < 0.3 ? "#ef4444" : "#22c55e") : "#334155";
+      $(a+"-"+lab).textContent = echo ? (d*100).toFixed(0) + " см" : "эхо жоқ";
+    }
+    $(a+"-vw").textContent = "v = " + (r.v*100).toFixed(1) + " см/с   ω = " + r.w.toFixed(2) + " рад/с";
+    const mc = $("mini-"+a), g = mc.getContext("2d");
+    g.clearRect(0,0,mc.width,mc.height);
+    g.strokeStyle = "#24304d"; g.lineWidth = 1;
+    for (let i = 24; i < 192; i += 24) { g.beginPath(); g.moveTo(i,0); g.lineTo(i,192); g.stroke(); g.beginPath(); g.moveTo(0,i); g.lineTo(192,i); g.stroke(); }
+    drawSpider(g, 96, 96, Math.PI/2, r.ph, r.sl, r.sr, COL[a], 1100, false);
+  }
+}
+
+function drawCharts() {
+  const F = DATA.scen[sid].frames, P = PRE[sid].ser, tEnd = F[F.length-1].t || 1;
+  const spec = [["chV","v",-4, RB.vmax*100+1],["chW","w",-RB.wmax, RB.wmax],["chC","c",-5, 60]];
+  for (const [id, key, lo, hi] of spec) {
+    const c = $(id), g = c.getContext("2d"), w = c.width, h = c.height, p = 8*DPR;
+    g.clearRect(0,0,w,h);
+    const xx = t => p + (w-2*p)*t/tEnd, yy = v => h - p - (h-2*p)*(v-lo)/(hi-lo);
+    g.strokeStyle = "#24304d"; g.lineWidth = DPR;
+    for (let i = 0; i <= 4; i++) { const v = lo + (hi-lo)*i/4; g.beginPath(); g.moveTo(p, yy(v)); g.lineTo(w-p, yy(v)); g.stroke(); }
+    g.strokeStyle = key === "c" ? "#ef4444" : "#3b4a70"; g.beginPath(); g.moveTo(p, yy(0)); g.lineTo(w-p, yy(0)); g.stroke();
+    g.fillStyle = "#8b97b3"; g.font = (10*DPR) + "px Segoe UI, sans-serif"; g.textAlign = "left";
+    g.fillText(hi.toFixed(key==="w"?1:0), p+2, yy(hi)+10*DPR); g.fillText(lo.toFixed(key==="w"?1:0), p+2, yy(lo)-3*DPR);
+    for (const a of ALGS) if (show[a]) {
+      g.strokeStyle = COL[a]; g.lineWidth = 2*DPR; g.beginPath();
+      for (let k = 0; k <= idx; k++) { const X_ = xx(P[a].t[k]), Y_ = yy(Math.max(lo, Math.min(hi, P[a][key][k]))); k ? g.lineTo(X_,Y_) : g.moveTo(X_,Y_); }
+      g.stroke();
+    }
+    g.strokeStyle = "rgba(230,235,245,.35)"; g.setLineDash([3*DPR,3*DPR]); g.beginPath(); g.moveTo(xx(F[idx].t), p); g.lineTo(xx(F[idx].t), h-p); g.stroke(); g.setLineDash([]);
+  }
+}
+
+// ---------- көмекші ----------
+function roundRect(x, y, w, h, r) { roundRectG(ctx, x, y, w, h, r); }
+function roundRectG(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function arrow(x1, y1, x2, y2, c) {
+  ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  const a = Math.atan2(y2-y1, x2-x1);
+  ctx.beginPath(); ctx.moveTo(x2,y2); ctx.lineTo(x2-8*Math.cos(a-.45), y2-8*Math.sin(a-.45)); ctx.lineTo(x2-8*Math.cos(a+.45), y2-8*Math.sin(a+.45)); ctx.closePath(); ctx.fill();
+}
+
+// ---------- ойнату ----------
+function setPlay(p) {
+  playing = p;
+  $("bPlay").innerHTML = p ? '<svg class="i"><use href="#i-pause"/></svg><span>Тоқтату</span>' : '<svg class="i"><use href="#i-play"/></svg><span>Бастау</span>';
+}
+function tick() {
+  if (!playing) return;
+  const n = DATA.scen[sid].frames.length;
+  if (idx < n - 1) { idx = Math.min(n - 1, idx + speed); render(); } else setPlay(false);
+}
+function setScenario(k) {
+  sid = k; idx = 0;
+  [...tabs.children].forEach(b => b.classList.toggle("on", b.dataset.k === k));
+  const S = DATA.scen[k];
+  $("scTitle").textContent = S.title; $("scSub").textContent = S.sub;
+  $("scrub").max = S.frames.length - 1;
+  setPlay(true); resize();
+}
+$("bPlay").onclick = () => { const n = DATA.scen[sid].frames.length; if (!playing && idx >= n-1) idx = 0; setPlay(!playing); };
+$("bRestart").onclick = () => { idx = 0; setPlay(true); render(); };
+$("bPrev").onclick = () => { setPlay(false); idx = Math.max(0, idx-1); render(); };
+$("bNext").onclick = () => { setPlay(false); idx = Math.min(DATA.scen[sid].frames.length-1, idx+1); render(); };
+$("scrub").oninput = e => { setPlay(false); idx = +e.target.value; render(); };
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); $("bPlay").click(); }
+  else if (e.code === "ArrowLeft") $("bPrev").click();
+  else if (e.code === "ArrowRight") $("bNext").click();
+  else if (["1","2","3"].includes(e.key) && DATA.scen[e.key]) setScenario(e.key);
+});
+window.addEventListener("resize", resize);
+
+// ---------- тәжірибелер сериясы ----------
+function buildBatch(mode) {
+  const B = DATA.batch, keys = DATA.keys;
+  const lowerBetter = {L:1, Tm:1, tp:1, Nc:1, eg:1, etr:1, smooth:1}, higherBetter = {dmin:1, Rs:1, eta:1};
+  let h = "<thead><tr><th>Көрсеткіш</th>";
+  for (const s of ["1","2","3"]) h += `<th class="dwa">S${s} · DWA</th><th class="teb">S${s} · TEB</th>`;
+  h += "</tr></thead><tbody>";
+  for (const [k, name] of keys) {
+    h += `<tr><td>${name}</td>`;
+    for (const s of ["1","2","3"]) {
+      const r = B[mode + "|" + s]; if (!r) { h += "<td>—</td><td>—</td>"; continue; }
+      const d = r.DWA[k], t = r.TEB[k];
+      let bd = false, bt = false;
+      if (lowerBetter[k] && Math.abs(d - t) > 1e-9) { bd = d < t; bt = t < d; }
+      if (higherBetter[k] && Math.abs(d - t) > 1e-9) { bd = d > t; bt = t > d; }
+      const fmt = v => (k === "Nc" ? v.toFixed(1) : k === "Rs" || k === "eta" ? v.toFixed(0) : Math.abs(v) < 10 ? v.toFixed(3) : v.toFixed(1));
+      h += `<td class="${bd?"best":""}">${fmt(d)}</td><td class="${bt?"best":""}">${fmt(t)}</td>`;
+    }
+    h += "</tr>";
+  }
+  $("batchTable").innerHTML = h + "</tbody>";
+}
+if (DATA.batch) {
+  $("batchCard").style.display = "";
+  $("batchTitle").textContent = `Тәжірибелер сериясы: әр сценарийде ${M.runs} сынақтың орташасы`;
+  const modes = [...new Set(Object.keys(DATA.batch).map(k => k.split("|")[0]))];
+  const bm = $("batchMode");
+  modes.forEach((m, i) => {
+    const b = document.createElement("button"); b.textContent = m === "sensor" ? "2 × HC-SR04" : "Идеал қабылдау";
+    b.onclick = () => { [...bm.children].forEach(x => x.classList.remove("on")); b.classList.add("on"); buildBatch(m); };
+    bm.appendChild(b); if (i === 0) { b.classList.add("on"); buildBatch(m); }
+  });
+}
+
+setScenario(sid);
+timer = setInterval(tick, 50);
+</script>
+</body>
+</html>

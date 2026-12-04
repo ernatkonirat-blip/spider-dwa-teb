@@ -1,0 +1,545 @@
+/*
+ * СӨЖ №3, 14-нұсқа — DWA және TEB. Паук-роботтың жергілікті навигациясын модельдеу қозғалтқышы.
+ * python/v14_spider_sim.py файлының браузерлік нұсқасы (алгоритмдер мен параметрлер бірдей).
+ * Браузерде де, Web Worker-де де жұмыс істейді.
+ */
+(function (root) {
+  "use strict";
+
+  // ===================== 1. ПАРАМЕТРЛЕР =====================
+  const DEFAULTS = {
+    ROBOT: { R: 0.10, b: 0.12, vmax: 0.08, vmin: -0.03, wmax: 1.2, av: 0.15, aw: 1.8, stride_max: 20.0, gait_T: 0.6 },
+    SIM: { dt: 0.1, t_max: 120.0, goal_tol: 0.06 },
+    ARENA: [3.0, 2.0],
+    US: { mount: [[0.07, 0.035, 20 * Math.PI / 180], [0.07, -0.035, -20 * Math.PI / 180]],
+          fov: 30 * Math.PI / 180, rmin: 0.02, rmax: 2.0, noise: 0.005, rays: 7, memory: 8.0, use_range: 0.9 },
+    DWA: { nv: 7, nw: 15, horizon: 2.0, lookahead: 0.35, alpha: 1.0, beta: 0.6, gamma: 0.8, delta: 1.2, safety: 0.02 },
+    TEB: { n: 12, lookahead: 0.9, iters: 12, d_safe: 0.12, w_obs: 0.8, w_smooth: 0.35, w_path: 0.15, step: 0.5, k_w: 2.5 },
+    ASTAR: { res: 0.04, inflate: 0.03, soft: 0.12 },
+    DYN_SPEED: 1.0,
+  };
+  const SCENARIOS = {
+    1: { title: "S1 Қойма: статикалық кедергілер", short: "S1 · Қойма", sub: "Сөрелер, жүк жәшіктері және картада жоқ екі кедергі" },
+    2: { title: "S2 Динамикалық орта", short: "S2 · Динамикалық", sub: "Қозғалып жүрген үш нысан роботтың жолын кесіп өтеді" },
+    3: { title: "S3 Тар өткел және күрделі қозғалыс", short: "S3 · Тар өткел", sub: "Ені 34 см екі есік, зигзаг маршрут, картада жоқ кедергі" },
+  };
+  const ALGS = ["DWA", "TEB"];
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const wrap = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+  const hyp = Math.hypot;
+
+  // Кездейсоқ сандар (seed бойынша қайталанатын)
+  function RNG(seed) {
+    let s = (seed >>> 0) || 1;
+    const next = () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    return { uniform: (a, b) => a + (b - a) * next(),
+             normal: (m, sd) => m + sd * Math.sqrt(-2 * Math.log(next() + 1e-12)) * Math.cos(2 * Math.PI * next()) };
+  }
+
+  // ===================== 2. ОРТА =====================
+  function sdfBoxes(px, py, B) {
+    let d = 9;
+    for (const b of B) {
+      const dx = Math.abs(px - b.cx) - b.hw, dy = Math.abs(py - b.cy) - b.hh;
+      const v = hyp(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+      if (v < d) d = v;
+    }
+    return d;
+  }
+  function sdfCircles(px, py, C, t) {
+    let d = 9;
+    for (const c of C) {
+      const v = hyp(px - c.x - (c.vx || 0) * t, py - c.y - (c.vy || 0) * t) - c.r;
+      if (v < d) d = v;
+    }
+    return d;
+  }
+
+  class World {
+    constructor(sid, cfg, jitter, rnd, custom) {
+      const [W, H] = cfg.ARENA;
+      this.cfg = cfg;
+      rnd = rnd || RNG(0);
+      const j = jitter ? 0.05 : 0, jit = () => rnd.uniform(-j, j);
+      const boxes = [
+        [W / 2, -0.02, W / 2 + 0.04, 0.02, 1], [W / 2, H + 0.02, W / 2 + 0.04, 0.02, 1],
+        [-0.02, H / 2, 0.02, H / 2 + 0.04, 1], [W + 0.02, H / 2, 0.02, H / 2 + 0.04, 1]];
+      const circles = [], dyn = [];
+      if (sid === 0) {                    // бос бөлме (нақты робот режимі)
+        this.start = [0.3, 0.3, 0]; this.goal = [W - 0.3, H - 0.3];
+      } else if (sid === 1) {
+        this.start = [0.25, 0.25, 0.5]; this.goal = [2.75, 1.75];
+        boxes.push([0.90, 1.35, 0.07, 0.65, 1], [1.85, 0.65, 0.07, 0.65, 1], [2.45, 1.20, 0.07, 0.30, 1],
+                   [1.30, 0.30, 0.10, 0.10, 1], [2.15, 1.75, 0.08, 0.08, 1], [0.45 + jit(), 1.00 + jit(), 0.07, 0.07, 0]);
+        circles.push([1.35 + jit(), 1.00 + jit(), 0.07, 0]);
+      } else if (sid === 2) {
+        this.start = [0.25, 0.25, 0.6]; this.goal = [2.75, 1.75];
+        boxes.push([1.00, 1.40, 0.15, 0.15, 1], [2.05, 0.55, 0.15, 0.15, 1]);
+        const k = jitter ? 0.2 : 0, sp = s => s * (1 + rnd.uniform(-k, k)) * (cfg.DYN_SPEED || 1),
+              ph = () => jitter ? rnd.uniform(0, 1) : 0;
+        dyn.push([1.50, 0.15, 1.50, 1.85, sp(0.045), 0.08, (ph() + 0.3) % 1],
+                 [0.40, 1.00, 2.60, 1.00, sp(0.04), 0.07, (ph() + 0.5) % 1],
+                 [2.30, 1.90, 2.30, 0.95, sp(0.035), 0.08, ph()]);
+      } else {
+        this.start = [0.30, 1.60, -0.6]; this.goal = [2.70, 0.40];
+        boxes.push([1.00, 0.165, 0.04, 0.165, 1], [1.00, 1.335, 0.04, 0.665, 1],
+                   [2.00, 0.665, 0.04, 0.665, 1], [2.00, 1.835, 0.04, 0.165, 1], [1.50 + jit(), 1.00 + jit(), 0.07, 0.07, 0]);
+        circles.push([0.45, 0.45, 0.10, 1], [2.55, 1.55, 0.10, 1]);
+      }
+      this.B = boxes.map(b => ({ cx: b[0], cy: b[1], hw: b[2], hh: b[3], m: !!b[4] }));
+      this.C = circles.map(c => ({ x: c[0], y: c[1], r: c[2], m: !!c[3], vx: 0, vy: 0 }));
+      this.dyn = dyn.map(d => ({ ax: d[0], ay: d[1], bx: d[2], by: d[3], sp: d[4], r: d[5], ph: d[6] }));
+      if (custom) {                       // қолданушы қосқан кедергілер және мақсат/старт
+        for (const o of custom.obstacles || []) {
+          if (o.type === "box") this.B.push({ cx: o.x, cy: o.y, hw: o.hw, hh: o.hh, m: !!o.m });
+          else this.C.push({ x: o.x, y: o.y, r: o.r, m: !!o.m, vx: 0, vy: 0 });
+        }
+        if (custom.goal) this.goal = custom.goal.slice();
+        if (custom.start) this.start = custom.start.slice();
+      }
+      this.t = 0;
+      this.D = this.dyn.map(() => ({ x: 0, y: 0, r: 0, vx: 0, vy: 0 }));
+      this.updateDyn();
+    }
+    updateDyn() {
+      this.dyn.forEach((d, i) => {
+        const L = hyp(d.bx - d.ax, d.by - d.ay);
+        const s = ((d.ph * 2 * L + d.sp * this.t) % (2 * L) + 2 * L) % (2 * L);
+        const fwd = s < L, u = fwd ? s / L : 2 - s / L, sg = fwd ? 1 : -1;
+        const ux = (d.bx - d.ax) / L, uy = (d.by - d.ay) / L;
+        Object.assign(this.D[i], { x: d.ax + (d.bx - d.ax) * u, y: d.ay + (d.by - d.ay) * u, r: d.r, vx: sg * d.sp * ux, vy: sg * d.sp * uy });
+      });
+    }
+    step(dt) { this.t += dt; this.updateDyn(); }
+    addObstacle(o) {                      // жүріп тұрған кезде картада жоқ кедергі қосу
+      if (o.type === "box") this.B.push({ cx: o.x, cy: o.y, hw: o.hw, hh: o.hh, m: false });
+      else this.C.push({ x: o.x, y: o.y, r: o.r, m: false, vx: 0, vy: 0 });
+    }
+    sdfTrue(px, py) { return Math.min(sdfBoxes(px, py, this.B), sdfCircles(px, py, this.C, 0), sdfCircles(px, py, this.D, 0)); }
+    mappedB() { return this.B.filter(b => b.m); }
+    mappedC() { return this.C.filter(c => c.m); }
+    sdfMap(px, py) { return Math.min(sdfBoxes(px, py, this._mb || (this._mb = this.mappedB())), sdfCircles(px, py, this._mc || (this._mc = this.mappedC()), 0)); }
+  }
+
+  // ===================== 3. A* (белгілі карта бойынша) =====================
+  function resample(P, step) {
+    const s = [0];
+    for (let i = 1; i < P.length; i++) s.push(s[i - 1] + hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const L = s[s.length - 1];
+    if (L < 1e-9) return [P[0].slice()];
+    const n = Math.max(2, Math.floor(L / step) + 1), out = [];
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const q = L * i / (n - 1);
+      while (k < s.length - 2 && s[k + 1] < q) k++;
+      const u = (q - s[k]) / Math.max(s[k + 1] - s[k], 1e-12);
+      out.push([P[k][0] + (P[k + 1][0] - P[k][0]) * u, P[k][1] + (P[k + 1][1] - P[k][1]) * u]);
+    }
+    return out;
+  }
+  function resampleN(P, n) {
+    const s = [0];
+    for (let i = 1; i < P.length; i++) s.push(s[i - 1] + hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const L = s[s.length - 1];
+    if (L < 1e-9) return Array.from({ length: n }, () => P[0].slice());
+    const out = []; let k = 0;
+    for (let i = 0; i < n; i++) {
+      const q = L * i / (n - 1);
+      while (k < s.length - 2 && s[k + 1] < q) k++;
+      const u = clamp((q - s[k]) / Math.max(s[k + 1] - s[k], 1e-12), 0, 1);
+      out.push([P[k][0] + (P[k + 1][0] - P[k][0]) * u, P[k][1] + (P[k + 1][1] - P[k][1]) * u]);
+    }
+    return out;
+  }
+
+  function astar(sdf, start, goal, cfg) {
+    const [W, H] = cfg.ARENA, res = cfg.ASTAR.res, R = cfg.ROBOT.R;
+    const nx = Math.round(W / res), ny = Math.round(H / res), N = nx * ny;
+    const occ = new Uint8Array(N), pen = new Float32Array(N);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const x = (i + 0.5) * res, y = (j + 0.5) * res, d = sdf(x, y), id = i * ny + j;
+      occ[id] = d < R + cfg.ASTAR.inflate && !(hyp(x - start[0], y - start[1]) < 0.15 && d > 0) ? 1 : 0;
+      pen[id] = clamp((R + cfg.ASTAR.soft - d) / cfg.ASTAR.soft, 0, 1) * 3;
+    }
+    const cell = p => [clamp(Math.floor(p[0] / res), 0, nx - 1), clamp(Math.floor(p[1] / res), 0, ny - 1)];
+    const [si, sj] = cell(start), [gi, gj] = cell(goal), sId = si * ny + sj, gId = gi * ny + gj;
+    occ[gId] = 0;
+    const cost = new Float64Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+    const heap = []; // [f, id]
+    const push = (f, id) => { heap.push([f, id]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    const h = (i, j) => hyp(i - gi, j - gj);
+    cost[sId] = 0; push(h(si, sj), sId);
+    const mv = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+    let found = false;
+    while (heap.length) {
+      const [, id] = pop();
+      if (closed[id]) continue;
+      closed[id] = 1;
+      if (id === gId) { found = true; break; }
+      const ci = Math.floor(id / ny), cj = id % ny;
+      for (const [dx, dy, w] of mv) {
+        const ni = ci + dx, nj = cj + dy;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+        const nid = ni * ny + nj;
+        if (occ[nid] || closed[nid]) continue;
+        const nc = cost[id] + w * (1 + pen[nid]);
+        if (nc < cost[nid]) { cost[nid] = nc; came[nid] = id; push(nc + h(ni, nj), nid); }
+      }
+    }
+    if (!found) return null;
+    let path = [], c = gId;
+    while (c !== -1) { path.push([(Math.floor(c / ny) + 0.5) * res, (c % ny + 0.5) * res]); if (c === sId) break; c = came[c]; }
+    path.reverse();
+    if (path.length < 2) path = [[start[0], start[1]], [goal[0], goal[1]]];
+    path[0] = [start[0], start[1]]; path[path.length - 1] = [goal[0], goal[1]];
+    for (let it = 0; it < 25; it++) {
+      const q = path.map(p => p.slice());
+      for (let i = 1; i < path.length - 1; i++) {
+        q[i][0] = 0.5 * path[i][0] + 0.25 * (path[i - 1][0] + path[i + 1][0]);
+        q[i][1] = 0.5 * path[i][1] + 0.25 * (path[i - 1][1] + path[i + 1][1]);
+      }
+      path = q;
+    }
+    return resample(path, 0.03);
+  }
+
+  // ===================== 4. ҚАБЫЛДАУ: 2 × HC-SR04 =====================
+  class Perception {
+    constructor(world, mode, rnd, noise, cfg) {
+      this.w = world; this.mode = mode; this.rnd = rnd; this.noise = noise; this.cfg = cfg;
+      this.pts = []; this._conf = null;
+    }
+    refreshMap() { this.Bmap = this.w.B.filter(b => b.m); this.Cmap = this.w.C.filter(c => c.m); }
+    raycast(ox, oy, ang) {
+      const U = this.cfg.US, n = U.rays; let best = U.rmax;
+      for (let k = 0; k < n; k++) {
+        const a = ang - U.fov / 2 + U.fov * k / (n - 1), c = Math.cos(a), s = Math.sin(a);
+        let d = U.rmin;
+        for (let it = 0; it < 60 && d < U.rmax; it++) {
+          const sd = this.w.sdfTrue(ox + c * d, oy + s * d);
+          if (sd < 0.002) break;
+          d += Math.max(sd, 0.003);
+        }
+        if (d < best) best = d;
+      }
+      return best;
+    }
+    // Бір сенсордан өлшеу: нақты әлемге сәуле жібереміз, нүктелер жадын жаңартамыз
+    sense(rb, idx, t) {
+      const U = this.cfg.US, [mx, my, ma] = U.mount[idx];
+      const c = Math.cos(rb.th), s = Math.sin(rb.th);
+      const ox = rb.x + c * mx - s * my, oy = rb.y + s * mx + c * my, ang = rb.th + ma;
+      let r = this.raycast(ox, oy, ang);
+      if (this.noise) r += this.rnd.normal(0, U.noise);
+      return this.integrate(ox, oy, ang, r, t);
+    }
+    // Өлшеуді жергілікті картаға енгізу (нақты робот режимінде де қолданылады)
+    integrate(ox, oy, ang, r, t) {
+      const U = this.cfg.US;
+      this.pts = this.pts.filter(p => {               // бос кеңістікті тазарту
+        const dx = p.x - ox, dy = p.y - oy;
+        return !(Math.abs(wrap(Math.atan2(dy, dx) - ang)) < U.fov / 4 && hyp(dx, dy) < r - 0.08);
+      }).filter(p => p.t > t - U.memory);
+      this._conf = null;
+      if (r >= U.rmax - 1e-3) return { r: U.rmax, hits: [] };
+      if (r > U.use_range) return { r, hits: [] };
+      const hits = [];
+      for (const f of [-0.33, 0, 0.33]) {
+        const a = ang + f * U.fov / 2, px = ox + r * Math.cos(a), py = oy + r * Math.sin(a);
+        if (Math.min(sdfBoxes(px, py, this.Bmap), sdfCircles(px, py, this.Cmap, 0)) > 0.12) { hits.push([px, py]); this.pts.push({ x: px, y: py, t }); }
+      }
+      if (this.pts.length > 300) this.pts = this.pts.slice(-300);
+      return { r, hits };
+    }
+    confirmed() {
+      if (this._conf) return this._conf;
+      const p = this.pts, out = [];
+      for (let i = 0; i < p.length; i++) for (let j = 0; j < p.length; j++)
+        if (i !== j && Math.abs(p[i].t - p[j].t) > 0.25 && hyp(p[i].x - p[j].x, p[i].y - p[j].y) < 0.05) { out.push(p[i]); break; }
+      return (this._conf = out);
+    }
+    sdfStaticPart(px, py) {
+      let d = Math.min(sdfBoxes(px, py, this.Bmap), sdfCircles(px, py, this.Cmap, 0));
+      if (this.mode === "ideal") {
+        for (const b of this.w.B) if (!b.m) d = Math.min(d, sdfBoxes(px, py, [b]));
+        for (const c of this.w.C) if (!c.m) d = Math.min(d, hyp(px - c.x, py - c.y) - c.r);
+      }
+      return d;
+    }
+    // Жоспарлаушыға арналған кедергі өрісі (t — болжау уақыты)
+    sdf(px, py, t) {
+      let d = this.sdfStaticPart(px, py);
+      if (this.mode === "ideal") d = Math.min(d, sdfCircles(px, py, this.w.D, t || 0));
+      else for (const p of this.pts) { const v = hyp(px - p.x, py - p.y) - 0.015; if (v < d) d = v; }
+      return d;
+    }
+    sdfStatic(px, py) {
+      let d = this.sdfStaticPart(px, py);
+      if (this.mode !== "ideal") for (const p of this.confirmed()) { const v = hyp(px - p.x, py - p.y) - 0.015; if (v < d) d = v; }
+      return d;
+    }
+  }
+
+  // ===================== 5. ПАУК-РОБОТ, DWA және TEB =====================
+  function legLimit(v, w, RB) {
+    const s = Math.abs(v) + Math.abs(w) * RB.b / 2;
+    if (s > RB.vmax) { const k = RB.vmax / s; v *= k; w *= k; }
+    return [v, w];
+  }
+  // (v, ω) -> сол және оң аяқтардың иық бұрышы, градус (main.py: HIP_SWING)
+  function strides(v, w, RB) {
+    const vl = v - w * RB.b / 2, vr = v + w * RB.b / 2, k = RB.stride_max / RB.vmax;
+    return [vl * k, vr * k];
+  }
+
+  class Spider {
+    constructor(alg, world, path, mode, rnd, noise, cfg) {
+      this.alg = alg; this.w = world; this.cfg = cfg; this.rnd = rnd; this.noise = noise;
+      [this.x, this.y, this.th] = world.start;
+      this.v = 0; this.wz = 0; this.phase = 0;
+      this.per = new Perception(world, mode, rnd, noise, cfg); this.per.refreshMap();
+      this.path = mode === "sensor" ? path : (astar((x, y) => this.per.sdfStatic(x, y), world.start, world.goal, cfg) || path);
+      this.pidx = 0; this.band = null; this.tBand = null;
+      this.lastReplan = -9; this.progIdx = 0; this.progT = 0; this.rotating = false;
+      this.recoverUntil = -1; this.recoveries = 0; this.safetyCount = 0; this.replans = 0;
+      this.us = [cfg.US.rmax, cfg.US.rmax]; this.hits = []; this.viz = {};
+      this.L = 0; this.T = 0; this.tp = 0; this.k = 0; this.nc = 0; this.dmin = 9; this.clear = 9;
+      this.etrSum = 0; this.smooth = 0; this.inCol = false; this.done = false; this.ok = false;
+      this.trail = [[this.x, this.y]]; this.log = [];
+    }
+    maybeReplan() {
+      if (this.T - this.lastReplan < 2.0) return;
+      if (this.pidx > this.progIdx + 3) { this.progIdx = this.pidx; this.progT = this.T; }
+      const R = this.cfg.ROBOT.R, end = Math.min(this.path.length, this.pidx + 20);
+      let blocked = false;
+      for (let i = this.pidx; i < end; i++) if (this.per.sdfStatic(this.path[i][0], this.path[i][1]) < R) { blocked = true; break; }
+      const stuck = this.T - this.progT > 6.0;
+      if (stuck) { this.recoverUntil = this.T + 1.5; this.recoveries++; }
+      if (blocked || stuck) {
+        this.lastReplan = this.T;
+        const p = astar((x, y) => this.per.sdfStatic(x, y), [this.x, this.y], this.w.goal, this.cfg);
+        if (p) { this.path = p; this.pidx = 0; this.band = null; this.tBand = null; this.progIdx = 0; this.progT = this.T; this.replans++; }
+      }
+    }
+    lookahead(dist) {
+      const P = this.path, lo = this.pidx, hi = Math.min(P.length, lo + 40);
+      let bi = lo, bd = Infinity;
+      for (let i = lo; i < hi; i++) { const d = hyp(P[i][0] - this.x, P[i][1] - this.y); if (d < bd) { bd = d; bi = i; } }
+      this.pidx = bi;
+      const j = Math.min(P.length - 1, bi + Math.floor(dist / 0.03));
+      return [P[j], j];
+    }
+
+    // --- DWA: жылдамдықтар кеңістігінде іріктеу ---
+    planDWA() {
+      const RB = this.cfg.ROBOT, D = this.cfg.DWA, dt = this.cfg.SIM.dt, H = Math.round(D.horizon / dt);
+      const vs = [], ws = [];
+      const v0 = Math.max(RB.vmin, this.v - RB.av * dt), v1 = Math.min(RB.vmax, this.v + RB.av * dt);
+      const w0 = Math.max(-RB.wmax, this.wz - RB.aw * dt), w1 = Math.min(RB.wmax, this.wz + RB.aw * dt);
+      for (let i = 0; i < D.nv; i++) vs.push(v0 + (v1 - v0) * i / Math.max(D.nv - 1, 1));
+      for (let i = 0; i < D.nw; i++) ws.push(w0 + (w1 - w0) * i / Math.max(D.nw - 1, 1));
+      const [g] = this.lookahead(D.lookahead);
+      const gd = hyp(this.w.goal[0] - this.x, this.w.goal[1] - this.y);
+      const vcap = Math.min(RB.vmax, Math.sqrt(2 * RB.av * gd) + 0.005);
+      const seg = this.path.slice(this.pidx, Math.min(this.path.length, this.pidx + 60));
+      const cands = [];
+      let best = null, bestS = -Infinity;
+      for (const w of ws) for (const v of vs) {
+        const feas = Math.abs(v) + Math.abs(w) * RB.b / 2 <= RB.vmax + 1e-9;
+        let x = this.x, y = this.y, th = this.th, clear = 9; const pts = [];
+        for (let k = 1; k <= H; k++) {
+          th += w * dt; x += v * Math.cos(th) * dt; y += v * Math.sin(th) * dt;
+          const c = this.per.sdf(x, y, k * dt) - RB.R; if (c < clear) clear = c;
+          if (k % 2 === 0) pts.push(x, y);
+        }
+        const head = (Math.PI - Math.abs(wrap(Math.atan2(g[1] - y, g[0] - x) - th))) / Math.PI;
+        let pd = Infinity; for (const p of seg) { const d = hyp(x - p[0], y - p[1]); if (d < pd) pd = d; }
+        const adm = feas && clear > D.safety && v <= Math.sqrt(2 * Math.max(clear, 0) * RB.av) + 1e-6 && v <= vcap;
+        const s = D.alpha * head + D.beta * Math.min(clear, 0.3) / 0.3 + D.gamma * v / RB.vmax - D.delta * Math.min(pd, 0.3) / 0.3;
+        cands.push({ adm, pts });
+        if (adm && s > bestS) { bestS = s; best = { v, w, pts }; }
+      }
+      const step = Math.max(1, Math.floor(cands.length / 21));
+      const fan = cands.filter((_, i) => i % step === 0).map(c => [c.adm ? 1 : 0].concat(c.pts));
+      if (!best) {
+        const e = wrap(Math.atan2(g[1] - this.y, g[0] - this.x) - this.th);
+        this.viz = { fan, best: [] };
+        return [0, Math.sign(e || 1) * RB.wmax * 0.5];
+      }
+      this.viz = { fan, best: best.pts };
+      return [best.v, best.w];
+    }
+
+    // --- TEB: уақыт аралықтары бар серпімді таспа ---
+    timing(B, final, tPrev) {
+      const RB = this.cfg.ROBOT, n = B.length - 1, Ls = [], vlim = [];
+      let prevH = this.th;
+      for (let i = 0; i < n; i++) {
+        const dx = B[i + 1][0] - B[i][0], dy = B[i + 1][1] - B[i][1];
+        const L = Math.max(hyp(dx, dy), 1e-4), hd = Math.atan2(dy, dx);
+        const kap = Math.abs(wrap(hd - prevH)) / L; prevH = hd;
+        const tq = tPrev ? Math.min(tPrev[i + 1], 3) : 0;
+        const clear = this.per.sdf(B[i + 1][0], B[i + 1][1], tq) - RB.R;
+        let vl = RB.vmax / (1 + kap * RB.b / 2);                         // аяқ қадамы шегі
+        vl = Math.min(vl, RB.wmax / Math.max(kap, 1e-6), 0.015 + Math.sqrt(2 * RB.av * Math.max(clear, 0)));
+        Ls.push(L); vlim.push(vl);
+      }
+      const vp = new Array(n + 1).fill(0);
+      vp[0] = Math.max(this.v, 0);
+      for (let i = 0; i < n; i++) vp[i + 1] = Math.min(vlim[i], Math.sqrt(vp[i] ** 2 + 2 * RB.av * Ls[i]));   // үдеу
+      if (final) vp[n] = 0;
+      for (let i = n - 1; i >= 0; i--) vp[i] = Math.min(vp[i], Math.sqrt(vp[i + 1] ** 2 + 2 * RB.av * Ls[i])); // тежелу
+      vp[0] = Math.max(this.v, 0);
+      const t = [0];
+      for (let i = 0; i < n; i++) t.push(t[i] + 2 * Ls[i] / Math.max(vp[i] + vp[i + 1], 1e-3));
+      return [t, vp];
+    }
+    planTEB() {
+      const RB = this.cfg.ROBOT, T = this.cfg.TEB, N = T.n;
+      const [g, j] = this.lookahead(T.lookahead), final = j >= this.path.length - 1;
+      if (!this.band) {
+        let seg = this.path.slice(this.pidx, j + 1);
+        if (seg.length < 2) seg = [[this.x, this.y], g];
+        this.band = resampleN(seg, N);
+      }
+      let B = this.band; B[0] = [this.x, this.y]; B[N - 1] = [g[0], g[1]];
+      B = resampleN(B, N);
+      const seg = this.path.slice(this.pidx, Math.min(this.path.length, j + 10)), e = 0.01;
+      let t = null;
+      for (let it = 0; it < T.iters; it++) {
+        if (it % 4 === 0) [t] = this.timing(B, final, this.tBand);
+        const NB = B.map(p => p.slice());
+        for (let i = 1; i < N - 1; i++) {
+          const P = B[i], tt = Math.min(t[i], 3);
+          let fx = T.w_smooth * ((B[i - 1][0] + B[i + 1][0]) / 2 - P[0]);
+          let fy = T.w_smooth * ((B[i - 1][1] + B[i + 1][1]) / 2 - P[1]);
+          if (seg.length > 1) {                                   // глобалды маршрутқа тартылу
+            let bd = Infinity, q = null;
+            for (const s of seg) { const d = hyp(P[0] - s[0], P[1] - s[1]); if (d < bd) { bd = d; q = s; } }
+            fx += T.w_path * (q[0] - P[0]); fy += T.w_path * (q[1] - P[1]);
+          }
+          const s0 = this.per.sdf(P[0], P[1], tt), sx = this.per.sdf(P[0] + e, P[1], tt), sy = this.per.sdf(P[0], P[1] + e, tt);
+          let gx = (sx - s0) / e, gy = (sy - s0) / e; const gn = Math.max(hyp(gx, gy), 1e-6); gx /= gn; gy /= gn;
+          const c = s0 - RB.R;
+          if (c < T.d_safe) { fx += T.w_obs * (T.d_safe - c) * gx; fy += T.w_obs * (T.d_safe - c) * gy; }
+          NB[i] = [P[0] + T.step * fx, P[1] + T.step * fy];
+        }
+        B = NB;
+      }
+      this.band = B;
+      const [tt, vp] = this.timing(B, final, this.tBand); this.tBand = tt;
+      let k = 1; while (k < N - 1 && hyp(B[k][0] - this.x, B[k][1] - this.y) < 0.08) k++;
+      const eA = wrap(Math.atan2(B[k][1] - this.y, B[k][0] - this.x) - this.th);
+      if (Math.abs(eA) > 1.0) this.rotating = true; else if (Math.abs(eA) < 0.5) this.rotating = false;
+      let v, w = clamp(T.k_w * eA, -RB.wmax, RB.wmax);
+      if (this.rotating) v = 0;
+      else {
+        v = vp[1] * Math.cos(eA);
+        const c0 = this.per.sdf(this.x, this.y, 0) - RB.R;
+        v *= Math.min(1, Math.max(0.3, c0 / 0.10));                          // кедергіге жақын баяулау
+      }
+      this.viz = { band: B.map((p, i) => [p[0], p[1], tt[i]]) };
+      return [v, w];
+    }
+
+    // --- қауіпсіздік қабаты (екі алгоритмге ортақ) ---
+    rolloutClear(v, w, T) {
+      const dt = this.cfg.SIM.dt, R = this.cfg.ROBOT.R;
+      let x = this.x, y = this.y, th = this.th, c = 9;
+      for (let k = 1; k <= Math.round((T || 1.5) / dt); k++) {
+        th += w * dt; x += v * Math.cos(th) * dt; y += v * Math.sin(th) * dt;
+        c = Math.min(c, this.per.sdf(x, y, k * dt) - R);
+      }
+      return c;
+    }
+    safety(v, w) {
+      const RB = this.cfg.ROBOT;
+      if (this.rolloutClear(v, w) >= 0) return [v, w];
+      let best = [v, w], bs = -Infinity;
+      for (const a of [RB.vmin, 0, RB.vmax / 2, RB.vmax]) for (let i = 0; i < 7; i++) {
+        const [cv, cw] = legLimit(a, -RB.wmax + 2 * RB.wmax * i / 6, RB);
+        const s = Math.min(this.rolloutClear(cv, cw), 0.05) - 0.05 * hyp((cv - v) / RB.vmax, (cw - w) / RB.wmax);
+        if (s > bs) { bs = s; best = [cv, cw]; }
+      }
+      this.safetyCount++;
+      return best;
+    }
+
+    step(tick) {
+      if (this.done) return;
+      const RB = this.cfg.ROBOT, dt = this.cfg.SIM.dt;
+      if (hyp(this.w.goal[0] - this.x, this.w.goal[1] - this.y) < this.cfg.SIM.goal_tol) {
+        this.done = true; this.ok = this.nc === 0; this.v = 0; this.wz = 0; return;
+      }
+      const si = tick % 2;                                       // сенсорлар кезектесіп өлшейді
+      const m = this.per.sense(this, si, this.w.t); this.us[si] = m.r; this.hits = m.hits;
+      this.maybeReplan();
+      const t0 = performance.now();
+      let [v, w] = this.alg === "DWA" ? this.planDWA() : this.planTEB();
+      if (this.T < this.recoverUntil) { v = RB.vmin; w = 0; }
+      [v, w] = legLimit(v, w, RB);
+      [v, w] = this.safety(v, w);
+      this.tp += performance.now() - t0; this.k++;
+      const wPrev = this.wz;
+      this.v = clamp(v, this.v - RB.av * dt, this.v + RB.av * dt);
+      this.wz = clamp(w, this.wz - RB.aw * dt, this.wz + RB.aw * dt);
+      [this.v, this.wz] = legLimit(this.v, this.wz, RB);
+      let va = this.v, wa = this.wz;
+      if (this.noise) { va *= 1 + this.rnd.normal(0, 0.03); wa *= 1 + this.rnd.normal(0, 0.03); }
+      this.th = wrap(this.th + wa * dt);
+      this.x += va * Math.cos(this.th) * dt; this.y += va * Math.sin(this.th) * dt;
+      const [sl, sr] = strides(this.v, this.wz, RB);
+      this.sl = sl; this.sr = sr;
+      this.phase = (this.phase + 2 * Math.PI * dt / RB.gait_T * Math.max(Math.abs(sl), Math.abs(sr)) / RB.stride_max) % (2 * Math.PI);
+      this.L += Math.abs(va) * dt; this.T += dt; this.smooth += Math.abs(this.wz - wPrev);
+      const c = this.w.sdfTrue(this.x, this.y) - RB.R;
+      this.clear = c; this.dmin = Math.min(this.dmin, c);
+      if (c < 0) { if (!this.inCol) this.nc++; this.inCol = true; } else this.inCol = false;
+      let pd = Infinity; for (const p of this.path) { const d = hyp(p[0] - this.x, p[1] - this.y); if (d < pd) pd = d; }
+      this.etrSum += pd;
+      if (tick % 2 === 0) this.trail.push([this.x, this.y]);
+      this.log.push([this.T, this.v, this.wz, c]);
+      if (this.T >= this.cfg.SIM.t_max) { this.done = true; this.ok = false; }
+    }
+    metrics() {
+      const k = Math.max(this.k, 1), w = this.w;
+      const direct = hyp(w.goal[0] - w.start[0], w.goal[1] - w.start[1]);
+      return { L: this.L, Tm: this.T, tp: this.tp / k, dmin: this.dmin < 9 ? Math.max(this.dmin, -1) : 0, Nc: this.nc,
+               eg: hyp(w.goal[0] - this.x, w.goal[1] - this.y), Rs: this.ok ? 100 : 0, etr: this.etrSum / k,
+               eta: this.ok ? 100 * direct / Math.max(this.L, 1e-6) : 0, smooth: this.smooth / Math.max(this.T, 1e-6) };
+    }
+  }
+
+  // ===================== 6. МОДЕЛЬДЕУ =====================
+  class Sim {
+    constructor(sid, cfg, opts) {
+      opts = opts || {};
+      this.sid = sid; this.cfg = cfg; this.mode = opts.mode || "sensor";
+      const seed = opts.seed || 0, jitter = !!opts.jitter, rnd = RNG(seed * 7919 + 13);
+      this.world = new World(sid, cfg, jitter, rnd, opts.custom);
+      if (jitter) { const [x, y, th] = this.world.start;
+        this.world.start = [x + rnd.uniform(-0.04, 0.04), y + rnd.uniform(-0.04, 0.04), th + rnd.uniform(-0.15, 0.15)]; }
+      this.path = astar((x, y) => this.world.sdfMap(x, y), this.world.start, this.world.goal, cfg) ||
+                  [[this.world.start[0], this.world.start[1]], this.world.goal.slice()];
+      this.bots = ALGS.map((a, i) => new Spider(a, this.world, this.path, this.mode, RNG(seed * 31 + i + 1), jitter, cfg));
+      this.tick = 0;
+    }
+    get done() { return this.bots.every(b => b.done) || this.tick > this.cfg.SIM.t_max / this.cfg.SIM.dt + 5; }
+    step() {
+      if (this.done) return;
+      for (const b of this.bots) b.step(this.tick);
+      this.world.step(this.cfg.SIM.dt); this.tick++;
+    }
+    addObstacle(o) { this.world.addObstacle(o); }
+    runToEnd() { while (!this.done) this.step(); return this; }
+  }
+
+  const KEYS = [["L", "L, м"], ["Tm", "T_m, с"], ["tp", "t_p, мс"], ["dmin", "d_min, м"], ["Nc", "N_c"],
+                ["eg", "e_g, м"], ["Rs", "R_s, %"], ["etr", "e_tr, м"], ["eta", "η_L, %"], ["smooth", "Тегістік, рад/с²"]];
+
+  root.V14 = { DEFAULTS, SCENARIOS, ALGS, KEYS, clone, wrap, clamp, RNG, World, Perception, Spider, Sim, astar,
+               legLimit, strides, sdfBoxes, sdfCircles, resample };
+})(typeof self !== "undefined" ? self : this);
