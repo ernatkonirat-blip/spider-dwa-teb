@@ -333,23 +333,40 @@ i2c = None
 gz_bias = 0.0
 
 
-def mpu_init():
-    global i2c, gyro_ok, gz_bias
+def mpu_wake():
+    """MPU-6050-ді табу және баптау. Табылса True."""
+    global i2c
     try:
-        i2c = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=400000)
+        if i2c is None:
+            i2c = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=400000)
         if MPU_ADDR not in i2c.scan():
-            log("MPU-6050 табылмады")
-            print("MPU-6050 табылмады (SDA=%d, SCL=%d)" % (I2C_SDA, I2C_SCL))
-            return
+            return False
         i2c.writeto_mem(MPU_ADDR, 0x6B, b"\x00")     # оятамыз
         i2c.writeto_mem(MPU_ADDR, 0x1A, b"\x03")     # төмен жиілікті сүзгі ~44 Гц (діріл азаяды)
         i2c.writeto_mem(MPU_ADDR, 0x1B, b"\x00")     # гироскоп +-250 °/с
+        return True
+    except Exception:
+        return False
+
+
+gz_calibrated = False
+
+
+def mpu_init():
+    """Іске қосылғанда: табу + нөлдік ауытқуды өлшеу (робот қозғалмай тұруы керек)."""
+    global gyro_ok, gz_bias, gz_calibrated
+    if not mpu_wake():
+        log("MPU-6050 табылмады")
+        print("MPU-6050 табылмады (SDA=%d, SCL=%d) — кейін қайта іздеймін" % (I2C_SDA, I2C_SCL))
+        return
+    try:
         time.sleep_ms(100)
         s = 0.0
-        for _ in range(200):                         # тыныш тұрғанда нөлдік ауытқуды өлшейміз
+        for _ in range(200):
             s += read_gz_raw()
             time.sleep_ms(3)
         gz_bias = s / 200
+        gz_calibrated = True
         gyro_ok = True
         log("MPU-6050 ok, bias=%.2f" % gz_bias)
         print("MPU-6050 дайын, gz_bias = %.2f °/с" % gz_bias)
@@ -367,9 +384,10 @@ def read_gz_raw():
 
 
 async def odom_loop():
-    """50 Гц: гироскоптан бағыт, қадамнан жол — одометрия."""
-    global X, Y, TH, gz_now, gyro_ok
+    """50 Гц: гироскоптан бағыт, қадамнан жол — одометрия. MPU жоғалса, 2 с сайын қайта іздейді."""
+    global X, Y, TH, gz_now, gyro_ok, gz_bias, gz_calibrated
     last = time.ticks_us()
+    last_try = time.ticks_ms()
     while True:
         await sleep_ms(20)
         now = time.ticks_us()
@@ -384,9 +402,24 @@ async def odom_loop():
                 TH += gz_now * dt
             except Exception:
                 gyro_ok = False
-                log("MPU оқу қатесі, одометрияға ауыстым")
-        else:
+                gz_now = 0.0
+                log("MPU байланысы үзілді")
+                print("MPU байланысы үзілді — одометрияға ауыстым, қайта іздеймін")
+        if not gyro_ok:
             TH += w_now * dt
+            if time.ticks_diff(time.ticks_ms(), last_try) > 2000:
+                last_try = time.ticks_ms()
+                if mpu_wake():
+                    if not gz_calibrated and v_now == 0 and w_now == 0:
+                        s = 0.0
+                        for _ in range(100):
+                            s += read_gz_raw()
+                            time.sleep_ms(2)
+                        gz_bias, gz_calibrated = s / 100, True
+                    if gz_calibrated:
+                        gyro_ok = True
+                        log("MPU қайта табылды")
+                        print("MPU қайта табылды")
         TH = (TH + math.pi) % (2 * math.pi) - math.pi
         X += v_now * math.cos(TH) * dt
         Y += v_now * math.sin(TH) * dt

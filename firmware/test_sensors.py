@@ -27,16 +27,26 @@ def dist(i):
 
 
 i2c = I2C(0, sda=Pin(SDA), scl=Pin(SCL), freq=400000)
-found = i2c.scan()
-print("I2C құрылғылары:", [hex(a) for a in found])
-mpu = ADDR in found
+
+
+def mpu_wake():
+    try:
+        if ADDR not in i2c.scan():
+            return False
+        i2c.writeto_mem(ADDR, 0x6B, b"\x00")
+        i2c.writeto_mem(ADDR, 0x1A, b"\x03")
+        i2c.writeto_mem(ADDR, 0x1B, b"\x00")
+        return True
+    except OSError:
+        return False
+
+
+print("I2C құрылғылары:", [hex(a) for a in i2c.scan()])
+mpu = mpu_wake()
 if mpu:
-    i2c.writeto_mem(ADDR, 0x6B, b"\x00")
-    i2c.writeto_mem(ADDR, 0x1A, b"\x03")
-    i2c.writeto_mem(ADDR, 0x1B, b"\x00")
     time.sleep_ms(100)
 else:
-    print("MPU-6050 табылмады: SDA -> 21, SCL -> 22, VCC -> 3.3V, GND -> GND тексер")
+    print("MPU-6050 табылмады: SDA -> 21, SCL -> 22, VCC, GND және түйреуіштердің дәнекерін тексер")
 
 
 def gz():
@@ -51,15 +61,26 @@ if mpu:
     bias = sum(gz() for _ in range(200)) / 200
     print("bias = %.2f °/с" % bias)
 
-th, last = 0.0, time.ticks_ms()
+th, last, lost, last_try = 0.0, time.ticks_ms(), 0, time.ticks_ms()
 while True:
     l = dist(0); time.sleep_ms(30)
     r = dist(1); time.sleep_ms(30)
     now = time.ticks_ms(); dt = time.ticks_diff(now, last) / 1000; last = now
     if mpu:
-        w = gz() - bias
-        if abs(w) > 0.6:
-            th += w * dt
-    print("СОЛ: %6s см   ОҢ: %6s см   θ: %6.1f°" % (
-        "—" if l is None else "%.1f" % l, "—" if r is None else "%.1f" % r, th))
+        try:
+            w = gz() - bias
+            if abs(w) > 0.6:
+                th += w * dt
+        except OSError:
+            mpu = False
+            lost += 1
+            print("!!! MPU байланысы үзілді (%d-рет) — сымдарды тексер" % lost)
+    elif time.ticks_diff(now, last_try) > 1000:
+        last_try = now
+        if mpu_wake():
+            mpu = True
+            print("MPU қайта табылды")
+    print("СОЛ: %6s см   ОҢ: %6s см   θ: %6s   MPU: %s" % (
+        "—" if l is None else "%.1f" % l, "—" if r is None else "%.1f" % r,
+        "%.1f°" % th if mpu else "—", "бар" if mpu else "ЖОҚ"))
     time.sleep_ms(80)
