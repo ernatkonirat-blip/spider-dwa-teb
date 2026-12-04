@@ -1,4 +1,4 @@
-# main.py v3 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
+# main.py v3.3 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
 #
 # Не жаңа (v2-мен салыстырғанда):
 #   * 2 x HC-SR04 (алдыңғы сол және оң, +-20 градус) — кезектесіп өлшейді, 10 Гц
@@ -59,6 +59,9 @@ US_TIMEOUT = 12000              # мкс (~2 м)
 I2C_SDA, I2C_SCL = 21, 22
 MPU_ADDR = 0x68
 YAW_SIGN = +1            # роботты қолмен СОЛҒА бұрғанда theta өспесе, -1 қой
+ZUPT_LIMIT = 3.0         # °/с: робот тұрғанда осыдан баяу айналу — дрейф деп есептеледі
+ZUPT_ALPHA = 0.02        # нөлдік ауытқуды жаңарту жылдамдығы (50 Гц-те ~1 с)
+FW_VERSION = "3.3"
 
 
 def log(msg):
@@ -395,8 +398,14 @@ async def odom_loop():
         last = now
         if gyro_ok:
             try:
-                gz = (read_gz_raw() - gz_bias) * YAW_SIGN
-                if abs(gz) < 0.6:                    # өте кіші дрейфті елемейміз
+                raw = read_gz_raw()
+                gz = (raw - gz_bias) * YAW_SIGN
+                still = v_now == 0 and w_now == 0 and action is None and pose == "stand"
+                if still and abs(gz) < ZUPT_LIMIT:
+                    # ZUPT: робот тұр -> гироскопты интегралдамаймыз, нөлдік ауытқуды жаңартамыз
+                    gz_bias += ZUPT_ALPHA * (raw - gz_bias)
+                    gz = 0.0
+                elif abs(gz) < 0.6:                  # өте кіші дрейфті елемейміз
                     gz = 0.0
                 gz_now = math.radians(gz)
                 TH += gz_now * dt
@@ -458,7 +467,7 @@ def handle_cmd(line):
 def make_telemetry():
     return json.dumps({"x": round(X, 3), "y": round(Y, 3), "th": round(TH, 3), "v": round(v_now, 3), "w": round(w_now, 3),
                        "us": [round(us[0], 3), round(us[1], 3)], "sl": round(sl_now, 1), "sr": round(sr_now, 1),
-                       "gz": round(gz_now, 3), "mode": mode, "imu": int(gyro_ok)})
+                       "gz": round(gz_now, 3), "mode": mode, "imu": int(gyro_ok), "fw": FW_VERSION})
 
 
 # ======================= BLUETOOTH LE (Nordic UART) =======================
