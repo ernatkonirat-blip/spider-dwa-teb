@@ -31,6 +31,27 @@
 v_L = v − ω·b/2,   v_R = v + ω·b/2,   φ_L,R = φ_max · v_L,R / v_max,   |v| + |ω|·b/2 ≤ v_max
 ```
 
+### Қосылу сызбасы
+
+| Құрылғы | Шығыс | ESP32 |
+|---|---|---|
+| HC-SR04 сол | VCC / GND | 5V / GND |
+| | TRIG | GPIO 18 |
+| | ECHO | GPIO 19 (кернеу бөлгіш 1 кОм / 2 кОм арқылы) |
+| HC-SR04 оң | VCC / GND | 5V / GND |
+| | TRIG | GPIO 5 |
+| | ECHO | GPIO 23 (кернеу бөлгіш 1 кОм / 2 кОм арқылы) |
+| MPU-6050 (GY-521) | VCC / GND | 3.3V немесе 5V / GND |
+| | SDA / SCL | GPIO 21 / GPIO 22 |
+
+Роботтың коды: [`firmware/main.py`](firmware/main.py) (MicroPython). Датчиктерді тексеру: [`firmware/test_sensors.py`](firmware/test_sensors.py).
+
+```
+mpremote connect COM4 run firmware/test_sensors.py
+mpremote connect COM4 cp firmware/main.py :main.py
+mpremote connect COM4 reset
+```
+
 ## Сценарийлер
 
 | | Сценарий | Сипаттамасы |
@@ -86,4 +107,5 @@ assets/js/worker.js     тәжірибелер сериясы (фондық ағ
 assets/js/robot.js      Bluetooth / Wi-Fi / Демо байланыс және сайттағы «ми»
 assets/js/theory.js     әдістеме беті
 python/                 Python нұсқасы және нәтижелер
+firmware/               паук-роботтың MicroPython коды (2 × HC-SR04, MPU-6050, BLE, Wi-Fi)
 ```
