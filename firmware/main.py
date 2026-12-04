@@ -1,4 +1,4 @@
-# main.py v3.3 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
+# main.py v3.4 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
 #
 # Не жаңа (v2-мен салыстырғанда):
 #   * 2 x HC-SR04 (алдыңғы сол және оң, +-20 градус) — кезектесіп өлшейді, 10 Гц
@@ -52,8 +52,8 @@ TURN_K = 1.0             # бұрылу коэффициенті (гироско
 
 # --- HC-SR04 ---
 US_PINS = [(18, 19), (5, 23)]   # [(TRIG, ECHO) сол, (TRIG, ECHO) оң]. ECHO -> кернеу бөлгіш арқылы!
-US_RMAX = 2.0
-US_TIMEOUT = 12000              # мкс (~2 м)
+US_RMAX = 0.8                   # көру қашықтығы, м: одан алыс эхо есептелмейді (сайттан өзгертуге болады)
+US_TIMEOUT = int(US_RMAX / 0.0001715) + 300     # мкс
 
 # --- MPU-6050 ---
 I2C_SDA, I2C_SCL = 21, 22
@@ -61,7 +61,7 @@ MPU_ADDR = 0x68
 YAW_SIGN = +1            # роботты қолмен СОЛҒА бұрғанда theta өспесе, -1 қой
 ZUPT_LIMIT = 3.0         # °/с: робот тұрғанда осыдан баяу айналу — дрейф деп есептеледі
 ZUPT_ALPHA = 0.02        # нөлдік ауытқуды жаңарту жылдамдығы (50 Гц-те ~1 с)
-FW_VERSION = "3.3"
+FW_VERSION = "3.4"
 
 
 def log(msg):
@@ -460,8 +460,20 @@ def handle_cmd(line):
             mode, manual_k, action = "idle", "S", d["k"]
     elif c == "pose":
         X, Y, TH = float(d.get("x", 0)), float(d.get("y", 0)), float(d.get("th", 0))
+    elif c == "usr":
+        set_us_range(float(d.get("r", 0.8)))
     elif c == "stop":
         mode, manual_k, cmd_v, cmd_w = "idle", "S", 0.0, 0.0
+
+
+def set_us_range(r):
+    global US_RMAX, US_TIMEOUT
+    US_RMAX = clamp(r, 0.3, 2.0)
+    US_TIMEOUT = int(US_RMAX / 0.0001715) + 300
+    for h in us_hist:
+        for i in range(3):
+            h[i] = min(h[i], US_RMAX)
+    log("US range = %.2f м" % US_RMAX)
 
 
 def make_telemetry():

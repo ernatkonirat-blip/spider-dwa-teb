@@ -8,6 +8,7 @@
  *     {"c":"spd","v":2}               жүріс жылдамдығы 1..3
  *     {"c":"act","k":"W"}             әрекет: W сәлем, D би, Z отыр, U тұр
  *     {"c":"pose","x":0.3,"y":0.3,"th":0}   одометрияны нөлдеу
+ *     {"c":"usr","r":0.8}             HC-SR04 көру қашықтығы, м (одан алыс эхо есептелмейді)
  *     {"c":"stop"}                    бәрін тоқтату
  *   Робот -> сайт (10 Гц):
  *     {"x":..,"y":..,"th":..,"v":..,"w":..,"us":[0.42,1.10],"sl":12.5,"sr":8.0,"bat":3.92}
@@ -100,6 +101,7 @@
       else if (o.c === "spd") this.spd = o.v;
       else if (o.c === "stop") this.cmd = { v: 0, w: 0 };
       else if (o.c === "pose") Object.assign(this.s, { x: o.x, y: o.y, th: o.th });
+      else if (o.c === "usr") this.cfg.US.rmax = o.r;
     }
     tick() {
       const RB = this.cfg.ROBOT, dt = 0.1, s = this.s;
@@ -117,6 +119,10 @@
   // ===================== Панель =====================
   const scene = new R.Scene($("rcv"));
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
+  // HC-SR04 көру қашықтығы: rmax — одан алыс эхо есептелмейді, use — жергілікті картаға тек осы қашықтықтағы нүктелер қосылады
+  const RANGES = { "0.5": [0.5, 0.4], "0.8": [0.8, 0.5], "1.2": [1.2, 0.8] };
+  let range = "0.8";
+  function applyRange() { const [r, u] = RANGES[range]; cfg.US.rmax = r; cfg.US.use_range = u; if (link) link.send({ c: "usr", r }); }
   let cfg, room, world, bot, tel = null, lastTel = 0, rate = 0, rateCnt = 0, rateT = performance.now(), held = null, heldTimer = null;
 
   function log(s) {
@@ -126,6 +132,7 @@
   function setupWorld() {
     cfg = V.clone(window.App ? window.App.getCfg() : V.DEFAULTS);
     room = [+$("roomW").value || 3, +$("roomH").value || 2]; cfg.ARENA = room;
+    { const [r, u] = RANGES[range]; cfg.US.rmax = r; cfg.US.use_range = u; }
     world = new V.World(0, cfg, false);
     world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
     const pose = bot ? [bot.x, bot.y, bot.th] : world.start;
@@ -247,8 +254,14 @@
       if (linkType === "demo") { bot.x = 0.3; bot.y = 0.3; bot.th = 0; bot.trail = []; bot.per.pts = []; }
       await link.connect();
       link.send({ c: "spd", v: spd });
+      applyRange();
     } catch (e) { log("Қате: " + e.message); onState("off", "Қосылмаған"); }
   };
+  document.querySelectorAll("#rangeSeg button").forEach(b => b.onclick = () => {
+    range = b.dataset.r; document.querySelectorAll("#rangeSeg button").forEach(x => x.classList.toggle("on", x === b));
+    applyRange(); bot.per.pts = bot.per.pts.filter(p => Math.hypot(p.x - bot.x, p.y - bot.y) < cfg.US.use_range + 0.1);
+    log(`HC-SR04 көру қашықтығы: ${cfg.US.rmax} м (картаға ${cfg.US.use_range} м-ге дейін)`); draw();
+  });
   document.querySelectorAll("#algSeg button").forEach(b => b.onclick = () => {
     alg = b.dataset.a; document.querySelectorAll("#algSeg button").forEach(x => x.classList.toggle("on", x === b)); bot.band = null; draw();
   });

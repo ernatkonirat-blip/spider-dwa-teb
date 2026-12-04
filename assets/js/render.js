@@ -108,13 +108,13 @@
       const g = this.g, S = this.S, c = Math.cos(rb.th), s = Math.sin(rb.th);
       U.mount.forEach(([mx, my, ma], i) => {
         const ox = rb.x + c * mx - s * my, oy = rb.y + s * mx + c * my, ang = rb.th + ma;
-        const d = us[i], echo = d < U.rmax - 1e-3, L = Math.min(d, 1.2);
+        const d = us[i], echo = d < U.rmax - 1e-3, L = Math.min(d, U.rmax);
         const X = this.X(ox), Y = this.Y(oy);
         g.beginPath(); g.moveTo(X, Y); g.arc(X, Y, L * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.closePath();
         const gr = g.createRadialGradient(X, Y, 0, X, Y, L * S);
         gr.addColorStop(0, SOFT[alg] + ".30)"); gr.addColorStop(1, SOFT[alg] + ".04)");
         g.fillStyle = gr; g.fill();
-        if (echo && d <= 1.2) { g.beginPath(); g.arc(X, Y, d * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.strokeStyle = COL[alg]; g.lineWidth = 2.5; g.stroke(); }
+        if (echo) { g.beginPath(); g.arc(X, Y, d * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.strokeStyle = COL[alg]; g.lineWidth = 2.5; g.stroke(); }
       });
     }
     fan(rb, viz) {

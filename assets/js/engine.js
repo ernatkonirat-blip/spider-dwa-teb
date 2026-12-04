@@ -12,7 +12,7 @@
     SIM: { dt: 0.1, t_max: 120.0, goal_tol: 0.06 },
     ARENA: [3.0, 2.0],
     US: { mount: [[0.07, 0.035, 20 * Math.PI / 180], [0.07, -0.035, -20 * Math.PI / 180]],
-          fov: 30 * Math.PI / 180, rmin: 0.02, rmax: 2.0, noise: 0.005, rays: 7, memory: 8.0, use_range: 0.9 },
+          fov: 30 * Math.PI / 180, rmin: 0.02, rmax: 0.8, noise: 0.005, rays: 7, memory: 8.0, use_range: 0.5 },
     DWA: { nv: 7, nw: 15, horizon: 2.0, lookahead: 0.35, alpha: 1.0, beta: 0.6, gamma: 0.8, delta: 1.2, safety: 0.02 },
     TEB: { n: 12, lookahead: 0.9, iters: 12, d_safe: 0.12, w_obs: 0.8, w_smooth: 0.35, w_path: 0.15, step: 0.5, k_w: 2.5 },
     ASTAR: { res: 0.04, inflate: 0.03, soft: 0.12 },
