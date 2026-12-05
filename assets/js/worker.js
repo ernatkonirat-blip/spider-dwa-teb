@@ -10,7 +10,7 @@ self.onmessage = e => {
     const key = mode + "|" + s;
     acc[key] = acc[key] || { DWA: [], TEB: [] };
     for (const b of sim.bots) acc[key][b.alg].push(b.metrics());
-    self.postMessage({ type: "progress", done: i + 1, total: jobs.length, label: (mode === "sensor" ? "2 × HC-SR04" : "идеал") + ", " + V.SCENARIOS[s].short });
+    self.postMessage({ type: "progress", done: i + 1, total: jobs.length, label: (mode === "sensor" ? "Радар HC-SR04" : "идеал") + ", " + V.SCENARIOS[s].short });
   });
   const res = {};
   for (const key in acc) {

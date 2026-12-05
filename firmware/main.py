@@ -1,13 +1,16 @@
-# main.py v3.5 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
+# main.py v4.0 — SpiderBot: СӨЖ №3, 14-нұсқа (DWA және TEB)
+#
+# v4.0: екі тұрақты HC-SR04 орнына кеудедегі РАДАР — SG90 сервосы (GPIO 23) үстінде бір HC-SR04
+#       (TRIG 18 / ECHO 19). Серво -60..+60 градус аралығында 20 градус қадаммен ары-бері бұрылады,
+#       әр бұрышта бір өлшем (~10 Гц). Телеметрияда "rs": [[бұрыш, қашықтық], ...]
 #
 # Не жаңа (v2-мен салыстырғанда):
-#   * 2 x HC-SR04 (алдыңғы сол және оң, +-20 градус) — кезектесіп өлшейді, 10 Гц
 #   * MPU-6050 гироскопы — роботтың бағытын (theta) дәл есептеу үшін
 #   * (v, w) командасын қабылдайды: сол/оң аяқтардың қадамы әртүрлі -> доғамен бұрылу
 #   * Одометрия: x, y, theta (гироскоп + қадам циклдары)
 #   * Bluetooth LE (Nordic UART) — сайт осы арқылы басқарады: ernatkonirat-blip.github.io/spider-dwa-teb
 #   * Wi-Fi (қаласаң): ескі пульт беті + сайтқа арналған /bridge беті
-#   * Телеметрия 10 Гц: {"x","y","th","v","w","us":[сол, оң],"sl","sr","gz"}
+#   * Телеметрия 10 Гц: {"x","y","th","v","w","rs":[[град, м],..],"ra","us":[м],"sl","sr","gz"}
 #
 # Аяқтар: FL = алдыңғы сол, FR = алдыңғы оң, BL = артқы сол, BR = артқы оң (алдыңғы жақ = USB жақ)
 
@@ -50,11 +53,16 @@ WMAX = 1.2
 STEP_M = 0.045           # толық қадаммен (20°) бір толық циклде робот жүретін жол, м  <- ӨЛШЕП ТҮЗЕТ
 TURN_K = 1.0             # бұрылу коэффициенті (гироскоп жоқ кезде ғана маңызды)
 
-# --- HC-SR04 ---
-US_PINS = [(18, 19), (5, 23)]   # [(TRIG, ECHO) сол, (TRIG, ECHO) оң]. ECHO -> кернеу бөлгіш арқылы!
+# --- Радар: SG90 + HC-SR04 (кеудеде, алдыңғы ортада) ---
+US_TRIG, US_ECHO = 18, 19       # HC-SR04. ECHO -> кернеу бөлгіш (1 кОм / 2 кОм) арқылы!
+RADAR_PIN = 23                  # радар сервосының сигнал сымы (ескі оң ECHO сымын алып тастау керек)
+R_SPAN = 60                     # сканерлеу шегі, ± градус
+R_STEP = 20                     # серво қадамы, градус
+R_TRIM = 0                      # серво ортасын түзету: сенсор тура алға қарауы керек, градус
+R_SIGN = 1                      # +бұрыш = СОЛҒА. Сол жақтағы зат сайтта оң жақта шықса, -1 қой
+R_SETTLE = 60                   # серво бұрылғаннан кейін өлшеуге дейін күту, мс
 US_RMAX = 0.8                   # көру қашықтығы, м: одан алыс эхо есептелмейді (сайттан өзгертуге болады)
 US_RMIN = 0.03                  # одан жақын эхо елемейді (өз аяғын / сымын көрмеу үшін), м
-US_EN = [True, True]            # [сол, оң] датчик қосулы ма
 US_TIMEOUT = int(US_RMAX / 0.0001715) + 300     # мкс
 
 # --- MPU-6050 ---
@@ -63,7 +71,7 @@ MPU_ADDR = 0x68
 YAW_SIGN = +1            # роботты қолмен СОЛҒА бұрғанда theta өспесе, -1 қой
 ZUPT_LIMIT = 3.0         # °/с: робот тұрғанда осыдан баяу айналу — дрейф деп есептеледі
 ZUPT_ALPHA = 0.02        # нөлдік ауытқуды жаңарту жылдамдығы (50 Гц-те ~1 с)
-FW_VERSION = "3.5"
+FW_VERSION = "4.0"
 
 
 def log(msg):
@@ -153,7 +161,9 @@ last_cmd = time.ticks_ms()
 X, Y, TH = 0.3, 0.3, 0.0          # одометрия
 v_now = w_now = 0.0               # нақты орындалып жатқан жылдамдық
 sl_now = sr_now = 0.0             # сол/оң қадам, градус
-us = [US_RMAX, US_RMAX]
+us = [US_RMAX]                    # соңғы радар өлшемі, м
+ra_now = 0                        # радардың қазіргі бұрышы, градус (+ солға)
+rs_buf = []                       # соңғы телеметриядан бергі өлшемдер [[град, м], ...]
 gz_now = 0.0
 gyro_ok = False
 telemetry_line = "{}"
@@ -300,19 +310,20 @@ async def motion_loop():
         moved = True
 
 
-# ======================= HC-SR04 =======================
-us_trig = [Pin(t, Pin.OUT, value=0) for t, _ in US_PINS]
-us_echo = [Pin(e, Pin.IN) for _, e in US_PINS]
-us_hist = [[US_RMAX] * 3, [US_RMAX] * 3]
+# ======================= РАДАР: SG90 + HC-SR04 =======================
+us_trig = Pin(US_TRIG, Pin.OUT, value=0)
+us_echo = Pin(US_ECHO, Pin.IN)
+radar = PWM(Pin(RADAR_PIN), freq=50)
+radar.duty_u16(angle_to_duty(90 + R_TRIM))
 
 
-def us_measure(i):
-    us_trig[i].value(0)
+def us_ping():
+    us_trig.value(0)
     time.sleep_us(2)
-    us_trig[i].value(1)
+    us_trig.value(1)
     time.sleep_us(10)
-    us_trig[i].value(0)
-    t = machine.time_pulse_us(us_echo[i], 1, US_TIMEOUT)
+    us_trig.value(0)
+    t = machine.time_pulse_us(us_echo, 1, US_TIMEOUT)
     if t < 0:
         return US_RMAX
     d = t * 0.0001715                                # 343 м/с / 2
@@ -321,19 +332,50 @@ def us_measure(i):
     return min(d, US_RMAX)
 
 
-async def sensor_loop():
-    i = 0
+async def us_measure():
+    """Бір бұрышта 3 қысқа өлшеудің медианасы — кездейсоқ секірулерді алып тастайды."""
+    h = []
+    for _ in range(3):
+        h.append(us_ping())
+        await sleep_ms(8)                            # аяқтар осы кезде де қозғала береді
+    h.sort()
+    return h[1]
+
+
+def radar_seq():
+    n = max(1, int(R_SPAN / R_STEP + 0.5))
+    a = [round(i * R_SPAN / n) for i in range(-n, n + 1)]
+    return a + a[-2:0:-1]                            # -60 .. +60 .. -40 (ары-бері)
+
+
+def radar_set(ang):
+    radar.duty_u16(angle_to_duty(90 + R_SIGN * ang + R_TRIM))
+
+
+async def radar_loop():
+    global ra_now
+    seq, k, last = radar_seq(), 0, None
     while True:
+        t0 = time.ticks_ms()
         try:
-            d = us_measure(i) if US_EN[i] else US_RMAX
-            h = us_hist[i]
-            h.pop(0)
-            h.append(d)
-            us[i] = sorted(h)[1]                     # 3 өлшеудің медианасы — кездейсоқ секірулерді алып тастайды
+            if seq is not RADAR_SEQ[0]:              # сайттан шегі / қадамы өзгерді
+                seq, k = RADAR_SEQ[0], 0
+            ang = seq[k % len(seq)]
+            k += 1
+            radar_set(ang)
+            await sleep_ms(R_SETTLE)
+            d = await us_measure()
+            ra_now = ang
+            us[0] = d
+            rs_buf.append([ang, round(d, 3)])
+            if len(rs_buf) > 12:
+                rs_buf.pop(0)
         except Exception as e:
-            print("US қате:", e)
-        i ^= 1                                       # сенсорлар кезектеседі (бір-бірінің эхосын естімеуі үшін)
-        await sleep_ms(50)
+            print("Радар қате:", e)
+        await sleep_ms(max(5, 100 - time.ticks_diff(time.ticks_ms(), t0)))
+
+
+RADAR_SEQ = [radar_seq()]
 
 
 # ======================= MPU-6050 =======================
@@ -477,24 +519,34 @@ def handle_cmd(line):
         mode, manual_k, cmd_v, cmd_w = "idle", "S", 0.0, 0.0
 
 
-CFG_KEYS = ("rmax", "rmin", "en", "step", "turn", "yaw", "vmax", "wmax")
+CFG_KEYS = ("rmax", "rmin", "span", "rstep", "trim", "rsign", "settle", "step", "turn", "yaw", "vmax", "wmax")
 
 
 def get_cfg():
-    return {"rmax": US_RMAX, "rmin": US_RMIN, "en": [int(US_EN[0]), int(US_EN[1])], "step": STEP_M,
+    return {"rmax": US_RMAX, "rmin": US_RMIN, "span": R_SPAN, "rstep": R_STEP, "trim": R_TRIM, "rsign": R_SIGN,
+            "settle": R_SETTLE, "step": STEP_M,
             "turn": TURN_K, "yaw": YAW_SIGN, "vmax": VMAX, "wmax": WMAX}
 
 
 def apply_cfg(d, save=True):
     """Сайттан келген баптауды қолдану және cfg.json-ға сақтау (робот қайта қосылса да есінде қалады)."""
-    global US_RMIN, US_EN, STEP_M, TURN_K, YAW_SIGN, VMAX, WMAX, AUTO_MS
+    global US_RMIN, STEP_M, TURN_K, YAW_SIGN, VMAX, WMAX, AUTO_MS, R_SPAN, R_STEP, R_TRIM, R_SIGN, R_SETTLE
     try:
         if "rmax" in d:
             set_us_range(float(d["rmax"]))
         if "rmin" in d:
             US_RMIN = clamp(float(d["rmin"]), 0.0, 0.3)
-        if "en" in d:
-            US_EN = [bool(d["en"][0]), bool(d["en"][1])]
+        if "span" in d:
+            R_SPAN = int(clamp(float(d["span"]), 10, 90))
+        if "rstep" in d:
+            R_STEP = int(clamp(float(d["rstep"]), 5, 45))
+        if "trim" in d:
+            R_TRIM = int(clamp(float(d["trim"]), -40, 40))
+        if "rsign" in d:
+            R_SIGN = -1 if int(d["rsign"]) < 0 else 1
+        if "settle" in d:
+            R_SETTLE = int(clamp(float(d["settle"]), 20, 200))
+        RADAR_SEQ[0] = radar_seq()
         if "step" in d:
             STEP_M = clamp(float(d["step"]), 0.005, 0.2)
         if "turn" in d:
@@ -538,15 +590,18 @@ def set_us_range(r):
     global US_RMAX, US_TIMEOUT
     US_RMAX = clamp(r, 0.3, 2.0)
     US_TIMEOUT = int(US_RMAX / 0.0001715) + 300
-    for h in us_hist:
-        for i in range(3):
-            h[i] = min(h[i], US_RMAX)
     log("US range = %.2f м" % US_RMAX)
+
+
+def take_rs():
+    out = rs_buf[:]
+    del rs_buf[:]
+    return out
 
 
 def make_telemetry():
     return json.dumps({"x": round(X, 3), "y": round(Y, 3), "th": round(TH, 3), "v": round(v_now, 3), "w": round(w_now, 3),
-                       "us": [round(us[0], 3), round(us[1], 3)], "sl": round(sl_now, 1), "sr": round(sr_now, 1),
+                       "rs": take_rs(), "ra": ra_now, "us": [round(us[0], 3)], "sl": round(sl_now, 1), "sr": round(sr_now, 1),
                        "gz": round(gz_now, 3), "mode": mode, "imu": int(gyro_ok), "fw": FW_VERSION})
 
 
@@ -665,7 +720,7 @@ button:active,button.on{background:#4f8cff}.stop{background:#3b1520;color:#ff8b8
 <div class="row"><button data-s="1">Баяу</button><button data-s="2">Орташа</button><button data-s="3">Жылдам</button></div>
 <div class="row"><button data-a="W">Сәлем</button><button data-a="D">Би</button></div>
 <div class="row"><button data-a="Z">Отыр</button><button data-a="U">Тұр</button></div>
-<div class="us"><span id="ul">сол: —</span><span id="ur">оң: —</span><span id="th">θ: —</span></div>
+<div class="us"><span id="ul">радар: —</span><span id="ur">бұрыш: —</span><span id="th">θ: —</span></div>
 <script>
 var st=document.getElementById('st'),held=null,timer=null;
 function cmd(o){return fetch('/cmd?j='+encodeURIComponent(JSON.stringify(o))).then(function(){st.textContent='байланыс бар';st.style.color='#5ee69a'}).catch(function(){st.textContent='байланыс жоқ';st.style.color='#ff8b8b'})}
@@ -674,7 +729,7 @@ function stop(){if(held===null)return;held=null;clearInterval(timer);document.qu
 document.querySelectorAll('[data-m]').forEach(function(b){b.addEventListener('pointerdown',function(e){e.preventDefault();b.setPointerCapture(e.pointerId);go(b.dataset.m,b)});['pointerup','pointercancel','lostpointercapture'].forEach(function(ev){b.addEventListener(ev,stop)})});
 document.querySelectorAll('[data-s]').forEach(function(b){b.onclick=function(){document.querySelectorAll('[data-s]').forEach(function(x){x.classList.toggle('sel',x===b)});cmd({c:'spd',v:+b.dataset.s})}});
 document.querySelectorAll('[data-a]').forEach(function(b){b.onclick=function(){cmd({c:'act',k:b.dataset.a})}});
-setInterval(function(){fetch('/tel').then(function(r){return r.json()}).then(function(t){document.getElementById('ul').textContent='сол: '+Math.round(t.us[0]*100)+' см';document.getElementById('ur').textContent='оң: '+Math.round(t.us[1]*100)+' см';document.getElementById('th').textContent='θ: '+Math.round(t.th*57.3)+'°'}).catch(function(){})},400);
+setInterval(function(){fetch('/tel').then(function(r){return r.json()}).then(function(t){document.getElementById('ul').textContent='радар: '+Math.round(t.us[0]*100)+' см';document.getElementById('ur').textContent='бұрыш: '+t.ra+'°';document.getElementById('th').textContent='θ: '+Math.round(t.th*57.3)+'°'}).catch(function(){})},400);
 document.addEventListener('visibilitychange',function(){if(document.hidden)stop()});
 </script></body></html>""".replace("%UP%", svg("up")).replace("%DOWN%", svg("down")).replace("%L%", svg("l")).replace("%R%", svg("r")).replace("%STOP%", svg("stop"))
 
@@ -789,7 +844,7 @@ async def main():
     if LINK in ("wifi", "both"):
         start_wifi()
         await asyncio.start_server(handle_http, "0.0.0.0", 80)
-    asyncio.create_task(sensor_loop())
+    asyncio.create_task(radar_loop())
     asyncio.create_task(odom_loop())
     asyncio.create_task(telemetry_loop())
     await motion_loop()
@@ -801,4 +856,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         for s in servos.values():
             s.deinit()
+        radar.deinit()
         print("Тоқтатылды")

@@ -9,9 +9,11 @@
  *     {"c":"act","k":"W"}             әрекет: W сәлем, D би, Z отыр, U тұр
  *     {"c":"pose","x":0.3,"y":0.3,"th":0}   одометрияны нөлдеу
  *     {"c":"usr","r":0.8}             HC-SR04 көру қашықтығы, м (одан алыс эхо есептелмейді)
+ *     {"c":"cfg","v":{...}}           баптау: rmax, rmin, span, rstep, trim, rsign, step, turn, yaw, vmax, wmax
  *     {"c":"stop"}                    бәрін тоқтату
  *   Робот -> сайт (10 Гц):
- *     {"x":..,"y":..,"th":..,"v":..,"w":..,"us":[0.42,1.10],"sl":12.5,"sr":8.0,"bat":3.92}
+ *     {"x":..,"y":..,"th":..,"v":..,"w":..,"rs":[[-20,0.42],[0,1.10]],"ra":0,"sl":12.5,"sr":8.0}
+ *     rs — соңғы пакеттен бергі радар өлшемдері: [серво бұрышы °, қашықтық м], бұрыш роботқа қатысты (+ солға)
  *
  * Bluetooth: Nordic UART Service (NUS). Wi-Fi: робот http://IP/bridge көпір бетін ашады,
  * ол роботпен WebSocket арқылы сөйлеседі және хабарламаларды осы бетке postMessage арқылы береді
@@ -88,7 +90,7 @@
       [[W * 0.35, H * 0.45, 0.08], [W * 0.62, H * 0.7, 0.07]].forEach(([x, y, r]) => this.world.C.push({ x, y, r, m: false, vx: 0, vy: 0 }));
       this.world.B.push({ cx: W * 0.55, cy: H * 0.25, hw: 0.08, hh: 0.12, m: false });
       this.per = new V.Perception(this.world, "sensor", V.RNG(5), true, this.cfg); this.per.refreshMap();
-      this.s = { x: 0.3, y: 0.3, th: 0, v: 0, w: 0, phase: 0 }; this.cmd = { v: 0, w: 0 }; this.spd = 2; this.us = [2, 2]; this.k = 0;
+      this.s = { x: 0.3, y: 0.3, th: 0, v: 0, w: 0, phase: 0 }; this.cmd = { v: 0, w: 0 }; this.spd = 2; this.us = [2]; this.k = 0; this.seq = V.radarSeq(this.cfg.US);
     }
     connect() {
       this.onState("on", "Демо: виртуалды паук");
@@ -105,6 +107,8 @@
       else if (o.c === "cfg") {
         const v = o.v || {};
         if (v.rmax) this.cfg.US.rmax = v.rmax; if (v.vmax) this.cfg.ROBOT.vmax = v.vmax; if (v.wmax) this.cfg.ROBOT.wmax = v.wmax;
+        if (v.span) this.cfg.US.radar.span = v.span * Math.PI / 180; if (v.rstep) this.cfg.US.radar.step = v.rstep * Math.PI / 180;
+        this.seq = V.radarSeq(this.cfg.US); this.k = 0;
         setTimeout(() => this.onMsg(JSON.stringify({ log: "Баптау роботта сақталды (демо)", cfg: v })), 50);
       }
     }
@@ -114,9 +118,10 @@
       s.v = V.clamp(v, s.v - RB.av * dt, s.v + RB.av * dt); s.w = V.clamp(w, s.w - RB.aw * dt, s.w + RB.aw * dt);
       s.th = V.wrap(s.th + s.w * dt); s.x += s.v * Math.cos(s.th) * dt; s.y += s.v * Math.sin(s.th) * dt;
       const [sl, sr] = V.strides(s.v, s.w, RB);
-      const i = this.k++ % 2, [mx, my, ma] = this.cfg.US.mount[i], c = Math.cos(s.th), sn = Math.sin(s.th);
-      this.us[i] = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * mx - sn * my, s.y + sn * mx + c * my, s.th + ma) + (Math.random() - 0.5) * 0.01);
-      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, us: this.us.slice(), sl, sr, bat: 3.9 }));
+      const ma = this.seq[this.k++ % this.seq.length], R = this.cfg.US.radar, c = Math.cos(s.th), sn = Math.sin(s.th);
+      const r = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * R.x - sn * R.y, s.y + sn * R.x + c * R.y, s.th + ma) + (Math.random() - 0.5) * 0.01);
+      const deg = Math.round(ma * 180 / Math.PI);
+      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, rs: [[deg, +r.toFixed(3)]], ra: deg, sl, sr, imu: 1, fw: "демо" }));
     }
     disconnect() { clearInterval(this.timer); this.onState("off", "Қосылмаған"); }
   }
@@ -126,16 +131,19 @@
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
   const CAL_KEY = "spider14_cal_v1";
-  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, enL: true, enR: true, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
+  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, span: 60, rstep: 20, trim: 0, rsign: 1, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
   const CAL_UI = [
-    ["HC-SR04 датчиктері", "#0e7490", [
+    ["Радар: SG90 + HC-SR04 (кеудеде)", "#0e7490", [
       ["rmax", "Көру қашықтығы", 0.15, 1.5, 0.05, v => (v * 100).toFixed(0) + " см"],
       ["use", "Картаға қосу қашықтығы", 0.1, 1.2, 0.05, v => (v * 100).toFixed(0) + " см"],
       ["rmin", "Жақын шектеу (одан жақынын елемеу)", 0, 0.25, 0.01, v => (v * 100).toFixed(0) + " см"],
       ["memory", "Нүктелер жады", 1, 15, 0.5, v => v.toFixed(1) + " с"],
-      ["enL", "Сол датчик қосулы", "bool"], ["enR", "Оң датчик қосулы", "bool"]]],
+      ["span", "Сканерлеу бұрышы (±)", 20, 90, 5, v => "±" + v.toFixed(0) + "°"],
+      ["rstep", "Серво қадамы", 10, 45, 5, v => v.toFixed(0) + "°"],
+      ["trim", "Серво ортасын түзету (тура алға)", -30, 30, 1, v => (v > 0 ? "+" : "") + v.toFixed(0) + "°"],
+      ["rsign", "Серво бағытын кері ету", "bool"]]],
     ["Қозғалыс", "#4f8cff", [
       ["vmax", "Ең жоғары жылдамдық", 0.02, 0.2, 0.005, v => (v * 100).toFixed(1) + " см/с"],
       ["wmax", "Ең жоғары бұрылу", 0.3, 3, 0.05, v => v.toFixed(2) + " рад/с"],
@@ -149,15 +157,17 @@
   function calToCfg() {
     if (!cfg) return;
     cfg.US.rmax = cal.rmax; cfg.US.use_range = Math.min(cal.use, cal.rmax); cfg.US.memory = cal.memory;
+    cfg.US.radar.span = cal.span * Math.PI / 180; cfg.US.radar.step = cal.rstep * Math.PI / 180;
     cfg.ROBOT.vmax = cal.vmax; cfg.ROBOT.wmax = cal.wmax; cfg.ROBOT.R = cal.R; cfg.SIM.goal_tol = cal.goal;
   }
   function calToRobot() {
-    return { rmax: cal.rmax, rmin: cal.rmin, en: [cal.enL ? 1 : 0, cal.enR ? 1 : 0], step: cal.step, turn: cal.turn, yaw: cal.yaw, vmax: cal.vmax, wmax: cal.wmax };
+    return { rmax: cal.rmax, rmin: cal.rmin, span: cal.span, rstep: cal.rstep, trim: cal.trim, rsign: cal.rsign, step: cal.step, turn: cal.turn, yaw: cal.yaw, vmax: cal.vmax, wmax: cal.wmax };
   }
   let calTimer = null;
   function calChanged() {
     try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {}
     calToCfg();
+    if (bot) bot.scan = {};
     if (bot) bot.per.pts = bot.per.pts.filter(p => Math.hypot(p.x - bot.x, p.y - bot.y) < cfg.US.use_range + 0.1);
     clearTimeout(calTimer);
     calTimer = setTimeout(() => { if (link) { link.send({ c: "cfg", v: calToRobot() }); $("calNote").textContent = "Роботқа жіберілді…"; } }, 400);
@@ -171,9 +181,9 @@
       for (const r of rows) {
         const [k, label] = r, row = document.createElement("div"); row.className = "prow";
         if (r[2] === "bool") {
-          const checked = k === "yaw" ? cal.yaw < 0 : !!cal[k];
+          const checked = (k === "yaw" || k === "rsign") ? cal[k] < 0 : !!cal[k];
           row.innerHTML = `<span>${label}</span><span></span><input type="checkbox" ${checked ? "checked" : ""}>`;
-          row.querySelector("input").onchange = e => { if (k === "yaw") cal.yaw = e.target.checked ? -1 : 1; else cal[k] = e.target.checked; calChanged(); };
+          row.querySelector("input").onchange = e => { if (k === "yaw" || k === "rsign") cal[k] = e.target.checked ? -1 : 1; else cal[k] = e.target.checked; calChanged(); };
         } else {
           const [, , mn, mx, st, fmt] = r;
           row.innerHTML = `<span>${label}</span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${cal[k]}"><b>${fmt(cal[k])}</b>`;
@@ -230,15 +240,19 @@
     bot.v = d.v || 0; bot.wz = d.w || 0; bot.sl = d.sl || 0; bot.sr = d.sr || 0;
     bot.phase = (bot.phase + 2 * Math.PI * dt / cfg.ROBOT.gait_T * Math.max(Math.abs(bot.sl), Math.abs(bot.sr)) / cfg.ROBOT.stride_max) % (2 * Math.PI);
     bot.T += dt; world.t += dt;
-    if (Array.isArray(d.us)) d.us.forEach((r, i) => {
-      if (typeof r !== "number") return;
-      if (!(i ? cal.enR : cal.enL)) { bot.us[i] = cfg.US.rmax; return; }        // датчик өшірулі
-      if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын — елемейміз
+    // Радар өлшемдері: [бұрыш °, қашықтық м]. Ескі прошивка (us: [..]) болса, алғашқы мәнді тура алға деп аламыз
+    const rs = Array.isArray(d.rs) ? d.rs : (Array.isArray(d.us) && typeof d.us[0] === "number" ? [[0, d.us[0]]] : []);
+    const RD = cfg.US.radar, c = Math.cos(bot.th), s = Math.sin(bot.th);
+    for (const it of rs) {
+      if (!Array.isArray(it) || typeof it[1] !== "number") continue;
+      const ma = it[0] * Math.PI / 180;
+      let r = it[1];
+      if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын (өз аяғы) — елемейміз
       r = Math.min(r, cfg.US.rmax);
-      const [mx, my, ma] = cfg.US.mount[i], c = Math.cos(bot.th), s = Math.sin(bot.th);
-      bot.us[i] = r;
-      bot.per.integrate(bot.x + c * mx - s * my, bot.y + s * mx + c * my, bot.th + ma, r, world.t);
-    });
+      bot.us[0] = r; bot.radarAng = ma; bot.scan[ma.toFixed(3)] = r;
+      bot.per.integrate(bot.x + c * RD.x - s * RD.y, bot.y + s * RD.x + c * RD.y, bot.th + ma, r, world.t);
+    }
+    if (typeof d.ra === "number") bot.radarAng = d.ra * Math.PI / 180;
     if (bot.trail.length === 0 || Math.hypot(bot.x - bot.trail[bot.trail.length - 1][0], bot.y - bot.trail[bot.trail.length - 1][1]) > 0.01) bot.trail.push([bot.x, bot.y]);
     if (bot.trail.length > 3000) bot.trail.shift();
     if (auto) brain();
@@ -292,9 +306,9 @@
   function telemetry() {
     const t = tel || {}, us = bot.us, rmax = cfg.US.rmax, col = d => d >= rmax - 1e-3 ? "#334155" : d < 0.3 ? "#ef4444" : "#22c55e";
     const ust = d => d >= rmax - 1e-3 ? "эхо жоқ" : (d * 100).toFixed(0) + " см";
-    const ustL = cal.enL ? ust(us[0]) : "өшірулі", ustR = cal.enR ? ust(us[1]) : "өшірулі";
+    const ra = bot.radarAng || 0;
     $("tele").innerHTML =
-      bar("HC-SR04 сол", us[0], rmax, ustL, col(us[0])) + bar("HC-SR04 оң", us[1], rmax, ustR, col(us[1])) +
+      bar("Радар бұрышы", ra, cfg.US.radar.span, (ra * 180 / Math.PI).toFixed(0) + "°", "#0e7490", true) + bar("HC-SR04", us[0], rmax, ust(us[0]), col(us[0])) +
       bar("Сол аяқтар", bot.sl || 0, cfg.ROBOT.stride_max, (bot.sl || 0).toFixed(1) + "°", R.COL[alg], true) +
       bar("Оң аяқтар", bot.sr || 0, cfg.ROBOT.stride_max, (bot.sr || 0).toFixed(1) + "°", R.COL[alg], true) +
       `<div class="kv"><span>Орны (x, y)</span><b>${bot.x.toFixed(2)}, ${bot.y.toFixed(2)} м</b><span>Бағыты θ</span><b>${(bot.th * 180 / Math.PI).toFixed(0)}°</b>

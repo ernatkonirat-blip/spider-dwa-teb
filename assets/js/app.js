@@ -25,7 +25,9 @@
       ["ROBOT", "wmax", "ω max, рад/с", 0.4, 2.0, 0.05, v => v.toFixed(2)],
       ["ROBOT", "av", "Үдеу a_v, м/с²", 0.05, 0.4, 0.01, v => v.toFixed(2)],
       ["ROBOT", "b", "Аяқтар арасы b, см", 0.08, 0.20, 0.005, v => (v * 100).toFixed(1)]]],
-    ["HC-SR04 сенсорлары", "#0e7490", [
+    ["Радар: SG90 + HC-SR04", "#0e7490", [
+      ["US.radar", "span", "Сканерлеу ±, °", 20 * Math.PI / 180, 90 * Math.PI / 180, 5 * Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
+      ["US.radar", "step", "Серво қадамы, °", 10 * Math.PI / 180, 45 * Math.PI / 180, 5 * Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
       ["US", "fov", "Конус бұрышы, °", 10 * Math.PI / 180, 60 * Math.PI / 180, Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
       ["US", "noise", "Шу σ, см", 0, 0.03, 0.001, v => (v * 100).toFixed(1)],
       ["US", "memory", "Нүктелер жады, с", 1, 15, 0.5, v => v.toFixed(1)],
@@ -47,8 +49,9 @@
       ["", "DYN_SPEED", "Нысандар жылдамдығы, ×", 0.2, 2.5, 0.1, v => v.toFixed(1)]]],
   ];
   let cfg = V.clone(V.DEFAULTS);
-  const getP = (g, k) => g ? cfg[g][k] : cfg[k];
-  const setP = (g, k, v) => { if (g) cfg[g][k] = v; else cfg[k] = v; };
+  const grp = g => g.split(".").reduce((o, k) => o[k], cfg);
+  const getP = (g, k) => g ? grp(g)[k] : cfg[k];
+  const setP = (g, k, v) => { if (g) grp(g)[k] = v; else cfg[k] = v; };
   function buildParams() {
     const box = $("paramBox"); box.innerHTML = "";
     for (const [title, color, rows] of PARAMS) {
@@ -134,8 +137,8 @@
         <div class="bars">
           <div class="bar"><span>Сол аяқтар</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0°</b></div>
           <div class="bar"><span>Оң аяқтар</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0°</b></div>
-          <div class="bar"><span>HC-SR04 сол</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
-          <div class="bar"><span>HC-SR04 оң</span><div class="track"><div class="fill" id="${a}-ur"></div></div><b id="${a}-uR">—</b></div>
+          <div class="bar"><span>Радар бұрышы</span><div class="track mid"><div class="fill" id="${a}-ra"></div></div><b id="${a}-rA">0°</b></div>
+          <div class="bar"><span>HC-SR04</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
           <div class="vw" id="${a}-vw"></div>
         </div></div>`;
   }
@@ -212,12 +215,13 @@
         el.style.background = COL[a]; el.style.left = (u >= 0 ? 50 : 50 + 50 * u) + "%"; el.style.width = Math.abs(50 * u) + "%";
         $(a + "-s" + side).textContent = val.toFixed(1) + "°";
       }
-      [["ul", "uL", 0], ["ur", "uR", 1]].forEach(([id, lab, i]) => {
-        const d = b.us[i], echo = d < cfg.US.rmax - 1e-3, el = $(a + "-" + id);
+      { const ra = b.radarAng || 0, u = V.clamp(ra / cfg.US.radar.span, -1, 1), el = $(a + "-ra");
+        el.style.background = "#0e7490"; el.style.left = (u >= 0 ? 50 : 50 + 50 * u) + "%"; el.style.width = Math.max(2, Math.abs(50 * u)) + "%";
+        $(a + "-rA").textContent = (ra * 180 / Math.PI).toFixed(0) + "°"; }
+      { const d = b.us[0], echo = d < cfg.US.rmax - 1e-3, el = $(a + "-ul");
         el.style.left = "0"; el.style.width = (echo ? Math.min(1, d / cfg.US.rmax) * 100 : 100) + "%";
         el.style.background = echo ? (d < 0.3 ? "#ef4444" : "#22c55e") : "#334155";
-        $(a + "-" + lab).textContent = echo ? (d * 100).toFixed(0) + " см" : "эхо жоқ";
-      });
+        $(a + "-uL").textContent = echo ? (d * 100).toFixed(0) + " см" : "эхо жоқ"; }
       $(a + "-vw").textContent = `v = ${(b.v * 100).toFixed(1)} см/с   ω = ${b.wz.toFixed(2)} рад/с`;
       R.miniSpider($("mini-" + a), b, a);
     }
@@ -275,7 +279,7 @@
     const seg = $("expShow"); seg.innerHTML = "";
     expShowMode = expRes.modes[0];
     expRes.modes.forEach(m => {
-      const b = document.createElement("button"); b.textContent = m === "sensor" ? "2 × HC-SR04" : "Идеал"; b.classList.toggle("on", m === expShowMode);
+      const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар HC-SR04" : "Идеал"; b.classList.toggle("on", m === expShowMode);
       b.onclick = () => { expShowMode = m; [...seg.children].forEach(x => x.classList.toggle("on", x === b)); drawExp(); };
       seg.appendChild(b);
     });
@@ -312,7 +316,7 @@
     const rows = [["Режим", "Сценарий", "Алгоритм"].concat(V.KEYS.flatMap(([, n]) => [n, n + " σ"]))];
     for (const m of expRes.modes) for (const s of [1, 2, 3]) for (const a of ALGS) {
       const r = expRes.res[m + "|" + s];
-      rows.push([m === "sensor" ? "2 × HC-SR04" : "Идеал", V.SCENARIOS[s].title, a].concat(V.KEYS.flatMap(([k]) => [r.mean[a][k], r.std[a][k]].map(v => v.toFixed(4).replace(".", ",")))));
+      rows.push([m === "sensor" ? "Радар HC-SR04" : "Идеал", V.SCENARIOS[s].title, a].concat(V.KEYS.flatMap(([k]) => [r.mean[a][k], r.std[a][k]].map(v => v.toFixed(4).replace(".", ",")))));
     }
     const blob = new Blob(["﻿" + rows.map(r => r.join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `v14_dwa_teb_${expRes.runs}runs.csv`; a.click();

@@ -1,12 +1,12 @@
 """
 СӨЖ №3, 14-нұсқа: DWA және TEB алгоритмдері.
-Төрт аяқты паук-роботтың (ESP32, 8 x SG90, 2 x HC-SR04) жергілікті навигациясын модельдеу.
+Төрт аяқты паук-роботтың (ESP32, 8 x SG90, радар: SG90 + HC-SR04) жергілікті навигациясын модельдеу.
 
 Не модельденеді:
   * Паук-роботтың кинематикасы: сол/оң аяқтардың қадам ұзындығы әртүрлі болса, робот
     доғамен бұрылады ("аяқпен жасалған дифференциалды жетек"). Шектеу: |v| + |w|*b/2 <= v_max.
-  * Екі HC-SR04 ультрадыбыстық сенсоры (алдыңғы сол және оң, +-20 градус), конусы 30 градус,
-    кезектесіп өлшейді (бір-біріне кедергі жасамау үшін), өлшеу шуы бар.
+  * Радар: кеудедегі SG90 сервосына орнатылған бір HC-SR04. Серво -60..+60 градус аралығында
+    20 градус қадаммен ары-бері бұрылады, әр қадамда бір өлшем (10 Гц), конусы 30 градус, шуы бар.
   * Глобалды маршрут: белгілі картадағы A* (тек статикалық, картаға енгізілген кедергілер).
   * Жергілікті жоспарлау: DWA және TEB (жеңілдетілген, уақыт аралықтары бар серпімді таспа).
   * 3 сценарий: S1 қойма (статикалық), S2 динамикалық орта, S3 тар өткел.
@@ -50,11 +50,11 @@ ROBOT = dict(
     stride_max=20.0,   # иық сервосының ең үлкен қадамы, градус (main.py: HIP_SWING)
     gait_T=0.6,        # vmax кезіндегі бір толық қадам циклінің ұзақтығы, с
 )
-SIM = dict(dt=0.1, t_max=120.0, rec_every=2, goal_tol=0.06)
+SIM = dict(dt=0.1, t_max=180.0, rec_every=2, goal_tol=0.06)
 ARENA = (3.0, 2.0)     # бөлме өлшемі, м
 
-US = dict(             # HC-SR04
-    mount=[(0.07, 0.035, math.radians(20)), (0.07, -0.035, math.radians(-20))],  # (x, y, бұрыш) денеге қатысты
+US = dict(             # радар: SG90 + HC-SR04
+    radar=dict(x=0.07, y=0.0, span=math.radians(60), step=math.radians(20)),  # кеудедегі орны және сканерлеу
     fov=math.radians(30),   # конустың толық бұрышы
     rmin=0.02, rmax=0.8,    # көру қашықтығы, м (алыс жалған эхоларды кесу үшін 0.8 м)
     noise=0.005,            # өлшеу шуы (стандартты ауытқу), м
@@ -248,7 +248,7 @@ def resample(P, step):
 class Perception:
     """
     'sensor' режимі: робот картадағы статикалық кедергілерді біледі, ал картада жоқ және
-    қозғалмалы нысандарды тек екі HC-SR04 арқылы көреді (нүктелер жады).
+    қозғалмалы нысандарды тек радар (HC-SR04) арқылы көреді (нүктелер жады).
     'ideal' режимі: робот барлық кедергілерді және олардың жылдамдығын біледі.
     """
 
@@ -274,8 +274,8 @@ class Perception:
             active &= d < US["rmax"]
         return float(d.min())
 
-    def sense(self, robot, idx, t):
-        mx, my, ma = US["mount"][idx]
+    def sense(self, robot, ma, t):
+        mx, my = US["radar"]["x"], US["radar"]["y"]
         c, s = math.cos(robot.th), math.sin(robot.th)
         ox, oy = robot.x + c * mx - s * my, robot.y + s * mx + c * my
         ang = robot.th + ma
@@ -291,6 +291,11 @@ class Perception:
         if r >= US["rmax"] - 1e-3:
             return US["rmax"], []
         if r > US["use_range"]:
+            return r, []
+        # Эхоны картадағы кедергі түсіндіре ме? Конустың кез келген сәулесі r қашықтықта картадағы бетке тисе - белгілі кедергі
+        ra = ang + np.linspace(-US["fov"] / 2, US["fov"] / 2, US["rays"])
+        qx, qy = ox + r * np.cos(ra), oy + r * np.sin(ra)
+        if (np.minimum(World.sdf_boxes(qx, qy, self.Bmap), World.sdf_circles(qx, qy, self.Cmap)) < 0.04).any():
             return r, []
         # Ультрадыбыс бағытты дәл білмейді: өлшенген қашықтықта конус доғасына 3 нүкте қоямыз
         arc = ang + np.array([-0.33, 0.0, 0.33]) * US["fov"] / 2
@@ -348,6 +353,14 @@ class Perception:
 # =====================================================================
 # 5. ПАУК-РОБОТ және ЖЕРГІЛІКТІ ЖОСПАРЛАУШЫЛАР
 # =====================================================================
+def radar_seq():
+    """Радардың сканерлеу реті: -span ... +span ... (ары-бері)."""
+    R = US["radar"]
+    n = max(1, round(R["span"] / R["step"]))
+    a = [i * R["span"] / n for i in range(-n, n + 1)]
+    return a + a[-2:0:-1]
+
+
 def leg_limit(v, w):
     """Аяқ қадамының шегі: ең ұзын қадамды жақ stride_max-тан аспауы керек."""
     s = abs(v) + abs(w) * ROBOT["b"] / 2
@@ -387,7 +400,9 @@ class Spider:
         self.new_path = False
         self.band = None
         self.t_band = None
-        self.us = [US["rmax"], US["rmax"]]
+        self.us = [US["rmax"]]
+        self.seq = radar_seq()
+        self.ra = 0.0
         self.hits = []
         self.viz = {}
         self.L = self.T = self.tp = 0.0
@@ -525,6 +540,9 @@ class Spider:
         self.band = B
         t, vp = self.timing(B, final, self.t_band)
         self.t_band = t
+        # таспа өтпейтін тар жерге тұрып қалса - келесі циклде маршруттан қайта құрылады
+        if (self.per.sdf(B[1:, 0], B[1:, 1], 0.0) - ROBOT["R"] < 0.005).any() or t[-1] > 4 * TEB["lookahead"] / ROBOT["vmax"]:
+            self.band, self.t_band = None, None
         # Таспаның бас жағындағы нүктеге бағыттау
         k = 1
         while k < N - 1 and math.hypot(B[k, 0] - self.x, B[k, 1] - self.y) < 0.08:
@@ -575,8 +593,8 @@ class Spider:
         if gd < SIM["goal_tol"]:
             self.done, self.ok, self.v, self.wz = True, self.nc == 0, 0.0, 0.0
             return
-        si = tick % 2                                   # сенсорлар кезектесіп өлшейді
-        self.us[si], self.hits = self.per.sense(self, si, self.w.t)
+        self.ra = self.seq[tick % len(self.seq)]         # радар сервосы келесі бұрышқа
+        self.us[0], self.hits = self.per.sense(self, self.ra, self.w.t)
         self.maybe_replan()
         t0 = time.perf_counter()
         v, w = self.plan_dwa() if self.alg == "DWA" else self.plan_teb()
@@ -662,7 +680,7 @@ def make_frame(world, bots):
         sl, sr = strides(b.v, b.wz)
         r = dict(x=round(b.x, 4), y=round(b.y, 4), th=round(b.th, 3), v=round(b.v, 4), w=round(b.wz, 3),
                  ph=round(b.phase, 2), sl=round(sl, 1), sr=round(sr, 1), c=round(b.clear, 3),
-                 us=[round(u, 3) for u in b.us], hit=[[round(p[0], 3), round(p[1], 3)] for p in b.hits],
+                 us=[round(u, 3) for u in b.us], ra=round(b.ra, 3), hit=[[round(p[0], 3), round(p[1], 3)] for p in b.hits],
                  m=[round(m["L"], 3), round(m["Tm"], 1), round(m["tp"], 2), round(m["dmin"], 3), m["Nc"], round(m["eg"], 3)],
                  done=int(b.done), ok=int(b.ok))
         if not b.done:
@@ -797,7 +815,7 @@ def save_outputs(out, runs_data, batch_res, runs):
 def build_viewer(out, scen_data, batch_res, mode, default_sid, runs):
     tpl = (Path(__file__).resolve().parent / "v14_viewer_template.html").read_text(encoding="utf-8")
     data = dict(
-        meta=dict(mode=mode, robot=ROBOT, us=dict(US, mount=[list(m) for m in US["mount"]]), dwa=DWA, teb=TEB,
+        meta=dict(mode=mode, robot=ROBOT, us=US, dwa=DWA, teb=TEB,
                   sim=SIM, runs=runs, generated=time.strftime("%Y-%m-%d %H:%M"), default=str(default_sid)),
         scen={str(k): dict(v, title=SCENARIOS[k][0], sub=SCENARIOS[k][1]) for k, v in scen_data.items()},
         batch=batch_res,

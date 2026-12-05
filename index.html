@@ -72,7 +72,7 @@
   <div class="hero">
     <div>
       <h1>DWA және TEB алгоритмдері төрт аяқты паук-роботта</h1>
-      <p>Екі робот бір ортада, бір уақытта жүреді. Кедергілерді екі HC-SR04 ультрадыбыстық сенсоры арқылы көреді, глобалды маршрутты A* береді, ал жергілікті траекторияны DWA немесе TEB жоспарлайды.</p>
+      <p>Екі робот бір ортада, бір уақытта жүреді. Кедергілерді кеудедегі радар (SG90 сервосына орнатылған бір HC-SR04, ±60° сканерлейді) арқылы көреді, глобалды маршрутты A* береді, ал жергілікті траекторияны DWA немесе TEB жоспарлайды.</p>
     </div>
     <div class="seg big" id="scenTabs"></div>
   </div>
@@ -90,7 +90,7 @@
           <button class="btn ghost" id="bClear" title="Қосылған кедергілер мен өзгерістерді өшіру"><svg class="i"><use href="#i-trash"/></svg></button>
           <div class="spacer"></div>
           <div class="seg" id="percSeg">
-            <button data-mode="sensor" class="on" title="Картадағы кедергілер + 2 × HC-SR04"><svg class="i"><use href="#i-radar"/></svg>2 × HC-SR04</button>
+            <button data-mode="sensor" class="on" title="Картадағы кедергілер + радар HC-SR04"><svg class="i"><use href="#i-radar"/></svg>Радар HC-SR04</button>
             <button data-mode="ideal" title="Робот барлық кедергілерді және жылдамдығын біледі">Идеал</button>
           </div>
         </div>
@@ -149,7 +149,7 @@
   <div class="card expctl">
     <div class="row">
       <label>Қайталау саны<div class="seg" id="runsSeg"></div></label>
-      <label>Қабылдау режимі<div class="seg" id="expMode"><button data-m="sensor" class="on">2 × HC-SR04</button><button data-m="ideal" class="on">Идеал</button></div></label>
+      <label>Қабылдау режимі<div class="seg" id="expMode"><button data-m="sensor" class="on">Радар HC-SR04</button><button data-m="ideal" class="on">Идеал</button></div></label>
       <div class="spacer"></div>
       <button class="btn primary lg" id="bRun"><svg class="i"><use href="#i-play"/></svg><span>Іске қосу</span></button>
       <button class="btn lg" id="bCsv" disabled><svg class="i"><use href="#i-download"/></svg>CSV</button>
@@ -172,7 +172,7 @@
   <div class="hero">
     <div>
       <h1>Нақты паук-робот</h1>
-      <p>Сайт роботтың «миы» болады. Робот екі HC-SR04 өлшемін және одометриясын жібереді, сайт DWA немесе TEB арқылы (v, ω) есептеп, роботқа қайтарады, ал робот оны аяқтардың қадамына айналдырады. Робот жоқ кезде «Демо» режимі виртуалды паукпен жұмыс істейді.</p>
+      <p>Сайт роботтың «миы» болады. Робот радар өлшемдерін (серво бұрышы + HC-SR04 қашықтығы) және одометриясын жібереді, сайт DWA немесе TEB арқылы (v, ω) есептеп, роботқа қайтарады, ал робот оны аяқтардың қадамына айналдырады. Робот жоқ кезде «Демо» режимі виртуалды паукпен жұмыс істейді.</p>
     </div>
   </div>
   <div class="grid">

@@ -123,7 +123,7 @@ footer{padding:6px 22px 20px;color:var(--mute);font-size:12px}
     <div class="logo"><svg class="i" style="width:24px;height:24px"><use href="#i-spider"/></svg></div>
     <div>
       <h1>СӨЖ №3 · 14-нұсқа: DWA және TEB алгоритмдері</h1>
-      <p>Төрт аяқты паук-робот · ESP32 · 8 × SG90 · 2 × HC-SR04 · жергілікті навигация және динамикалық кедергілерді айналып өту</p>
+      <p>Төрт аяқты паук-робот · ESP32 · 8 × SG90 · радар (SG90 + HC-SR04) · жергілікті навигация және динамикалық кедергілерді айналып өту</p>
     </div>
   </div>
   <div class="tabs" id="tabs"></div>
@@ -229,7 +229,7 @@ for (const k in DATA.scen) {
   b.title = DATA.scen[k].title; b.dataset.k = k;
   b.onclick = () => setScenario(k); tabs.appendChild(b);
 }
-$("modeTxt").textContent = M.mode === "sensor" ? "2 × HC-SR04 + карта" : "идеал (бәрін көреді)";
+$("modeTxt").textContent = M.mode === "sensor" ? "радар HC-SR04 + карта" : "идеал (бәрін көреді)";
 $("gen").textContent = M.generated;
 
 const sp = $("speed");
@@ -273,8 +273,8 @@ for (const a of ALGS) {
     <div class="bars">
       <div class="bar"><span>Сол аяқтар</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0°</b></div>
       <div class="bar"><span>Оң аяқтар</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0°</b></div>
-      <div class="bar"><span>HC-SR04 сол</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
-      <div class="bar"><span>HC-SR04 оң</span><div class="track"><div class="fill" id="${a}-ur"></div></div><b id="${a}-uR">—</b></div>
+      <div class="bar"><span>Радар бұрышы</span><div class="track mid"><div class="fill" id="${a}-ur"></div></div><b id="${a}-uR">—</b></div>
+      <div class="bar"><span>HC-SR04</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
       <div class="vw" id="${a}-vw">0</div>
     </div>
   </div>`;
@@ -403,22 +403,29 @@ function drawPoints(a) {
   }
 }
 
+const SCAN = { DWA: {}, TEB: {} };
 function drawCones(a, r) {
-  const c = Math.cos(r.th), s = Math.sin(r.th);
-  US.mount.forEach(([mx,my,ma], i) => {
-    const ox = r.x + c*mx - s*my, oy = r.y + s*mx + c*my, ang = r.th + ma;
-    const d = r.us[i], echo = d < US.rmax - 1e-3, L = Math.min(d, 1.2);
-    ctx.beginPath(); ctx.moveTo(X(ox), Y(oy));
-    ctx.arc(X(ox), Y(oy), L*SC, -(ang + US.fov/2), -(ang - US.fov/2));
-    ctx.closePath();
-    const g = ctx.createRadialGradient(X(ox), Y(oy), 0, X(ox), Y(oy), L*SC);
-    g.addColorStop(0, COL_SOFT[a] + ".28)"); g.addColorStop(1, COL_SOFT[a] + ".04)");
-    ctx.fillStyle = g; ctx.fill();
-    if (echo && d <= 1.2) {
-      ctx.beginPath(); ctx.arc(X(ox), Y(oy), d*SC, -(ang + US.fov/2), -(ang - US.fov/2));
-      ctx.strokeStyle = COL[a]; ctx.lineWidth = 2.5; ctx.stroke();
-    }
-  });
+  const c = Math.cos(r.th), s = Math.sin(r.th), R = US.radar;
+  const ox = r.x + c*R.x - s*R.y, oy = r.y + s*R.x + c*R.y, ra = r.ra || 0;
+  SCAN[a][ra.toFixed(3)] = r.us[0];
+  const half = Math.min(US.fov, R.step) / 2;
+  for (const k in SCAN[a]) {                       // соңғы сканерлеудің әр бұрышы
+    const d = SCAN[a][k], ang = r.th + (+k), L = Math.min(d, US.rmax);
+    ctx.beginPath(); ctx.moveTo(X(ox), Y(oy)); ctx.arc(X(ox), Y(oy), L*SC, -(ang + half), -(ang - half)); ctx.closePath();
+    ctx.fillStyle = COL_SOFT[a] + ".07)"; ctx.fill();
+    if (d < US.rmax - 1e-3) { ctx.beginPath(); ctx.arc(X(ox), Y(oy), d*SC, -(ang + half), -(ang - half)); ctx.strokeStyle = COL_SOFT[a] + ".55)"; ctx.lineWidth = 1.6; ctx.stroke(); }
+  }
+  const ang = r.th + ra, d = r.us[0], echo = d < US.rmax - 1e-3, L = Math.min(d, US.rmax);
+  ctx.beginPath(); ctx.moveTo(X(ox), Y(oy));
+  ctx.arc(X(ox), Y(oy), L*SC, -(ang + US.fov/2), -(ang - US.fov/2));
+  ctx.closePath();
+  const g = ctx.createRadialGradient(X(ox), Y(oy), 0, X(ox), Y(oy), L*SC);
+  g.addColorStop(0, COL_SOFT[a] + ".36)"); g.addColorStop(1, COL_SOFT[a] + ".05)");
+  ctx.fillStyle = g; ctx.fill();
+  if (echo) {
+    ctx.beginPath(); ctx.arc(X(ox), Y(oy), d*SC, -(ang + US.fov/2), -(ang - US.fov/2));
+    ctx.strokeStyle = COL[a]; ctx.lineWidth = 2.5; ctx.stroke();
+  }
 }
 
 function drawFan(r) {
@@ -454,8 +461,8 @@ function drawBand(r) {
   ctx.fillText("t=" + lt.toFixed(1) + " с", X(lx) + 7, Y(ly) - 6);
 }
 
-// Паук-робот: дене, 4 аяқ (иық + тізе), алдында екі HC-SR04
-function drawSpider(g, x, y, th, ph, sl, sr, color, sc, faded) {
+// Паук-робот: дене, 4 аяқ (иық + тізе), кеудесінде радар (SG90 + HC-SR04)
+function drawSpider(g, x, y, th, ph, sl, sr, color, sc, faded, ra) {
   g.save(); g.translate(x, y); g.rotate(-th); g.globalAlpha = faded ? .35 : 1;
   const k = sc; // м -> px
   // аяқтар
@@ -483,15 +490,14 @@ function drawSpider(g, x, y, th, ph, sl, sr, color, sc, faded) {
   g.strokeStyle = "rgba(15,23,42,.55)"; g.lineWidth = 1.2; g.stroke();
   g.fillStyle = "rgba(15,23,42,.55)"; g.fillRect(-0.03*k, -0.022*k, 0.045*k, 0.044*k);                 // ESP32
   g.fillStyle = "#ef4444"; g.beginPath(); g.arc(-0.012*k, 0, 0.004*k, 0, 2*Math.PI); g.fill();
-  // HC-SR04 (екеуі, ±20°)
-  for (const s of [1, -1]) {
-    g.save(); g.translate(0.062*k, -s*0.03*k); g.rotate(-s*0.35);
-    g.fillStyle = "#0e7490"; g.fillRect(-0.006*k, -0.016*k, 0.012*k, 0.032*k);
-    g.fillStyle = "#cbd5e1";
-    g.beginPath(); g.arc(0.004*k, -0.008*k, 0.0055*k, 0, 2*Math.PI); g.fill();
-    g.beginPath(); g.arc(0.004*k,  0.008*k, 0.0055*k, 0, 2*Math.PI); g.fill();
-    g.restore();
-  }
+  // радар: SG90 сервосы және оның үстіндегі HC-SR04
+  g.fillStyle = "#1e3a8a"; g.fillRect(0.04*k, -0.012*k, 0.026*k, 0.024*k);
+  g.save(); g.translate(0.058*k, 0); g.rotate(-(ra || 0));
+  g.fillStyle = "#0e7490"; g.fillRect(0.002*k, -0.02*k, 0.012*k, 0.04*k);
+  g.fillStyle = "#cbd5e1";
+  g.beginPath(); g.arc(0.016*k, -0.01*k, 0.0062*k, 0, 2*Math.PI); g.fill();
+  g.beginPath(); g.arc(0.016*k,  0.01*k, 0.0062*k, 0, 2*Math.PI); g.fill();
+  g.restore();
   g.restore();
 }
 
@@ -514,7 +520,7 @@ function render() {
     const r = f[a];
     if (r.c < 0) { ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), (RB.R + 0.02)*SC, 0, 2*Math.PI); ctx.fillStyle = "rgba(239,68,68,.25)"; ctx.fill(); }
     ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), RB.R*SC, 0, 2*Math.PI); ctx.strokeStyle = COL_SOFT[a] + ".55)"; ctx.lineWidth = 1.2; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]);
-    drawSpider(ctx, X(r.x), Y(r.y), r.th, r.ph, r.sl, r.sr, COL[a], SC, false);
+    drawSpider(ctx, X(r.x), Y(r.y), r.th, r.ph, r.sl, r.sr, COL[a], SC, false, r.ra);
   }
   $("clock").textContent = f.t.toFixed(1);
   $("scrub").value = idx;
@@ -546,7 +552,10 @@ function updatePanels(f) {
       el.style.left = (u >= 0 ? 50 : 50 + 50*u) + "%"; el.style.width = Math.abs(50*u) + "%";
       $(a+"-s"+side).textContent = val.toFixed(1) + "°";
     }
-    for (const [i, id, lab] of [[0, "ul", "uL"], [1, "ur", "uR"]]) {
+    { const ra = r.ra || 0, u = Math.max(-1, Math.min(1, ra / US.radar.span)), el = $(a+"-ur");
+      el.style.background = "#0e7490"; el.style.left = (u >= 0 ? 50 : 50 + 50*u) + "%"; el.style.width = Math.max(2, Math.abs(50*u)) + "%";
+      $(a+"-uR").textContent = (ra*180/Math.PI).toFixed(0) + "°"; }
+    for (const [i, id, lab] of [[0, "ul", "uL"]]) {
       const d = r.us[i], echo = d < US.rmax - 1e-3;
       const el = $(a+"-"+id); el.style.left = "0"; el.style.width = (echo ? Math.min(1, d/US.rmax)*100 : 100) + "%";
       el.style.background = echo ? (d < 0.3 ? "#ef4444" : "#22c55e") : "#334155";
@@ -557,7 +566,7 @@ function updatePanels(f) {
     g.clearRect(0,0,mc.width,mc.height);
     g.strokeStyle = "#24304d"; g.lineWidth = 1;
     for (let i = 24; i < 192; i += 24) { g.beginPath(); g.moveTo(i,0); g.lineTo(i,192); g.stroke(); g.beginPath(); g.moveTo(0,i); g.lineTo(192,i); g.stroke(); }
-    drawSpider(g, 96, 96, Math.PI/2, r.ph, r.sl, r.sr, COL[a], 1100, false);
+    drawSpider(g, 96, 96, Math.PI/2, r.ph, r.sl, r.sr, COL[a], 1100, false, r.ra);
   }
 }
 
@@ -603,7 +612,7 @@ function tick() {
   if (idx < n - 1) { idx = Math.min(n - 1, idx + speed); render(); } else setPlay(false);
 }
 function setScenario(k) {
-  sid = k; idx = 0;
+  sid = k; idx = 0; SCAN.DWA = {}; SCAN.TEB = {};
   [...tabs.children].forEach(b => b.classList.toggle("on", b.dataset.k === k));
   const S = DATA.scen[k];
   $("scTitle").textContent = S.title; $("scSub").textContent = S.sub;
@@ -651,7 +660,7 @@ if (DATA.batch) {
   const modes = [...new Set(Object.keys(DATA.batch).map(k => k.split("|")[0]))];
   const bm = $("batchMode");
   modes.forEach((m, i) => {
-    const b = document.createElement("button"); b.textContent = m === "sensor" ? "2 × HC-SR04" : "Идеал қабылдау";
+    const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар HC-SR04" : "Идеал қабылдау";
     b.onclick = () => { [...bm.children].forEach(x => x.classList.remove("on")); b.classList.add("on"); buildBatch(m); };
     bm.appendChild(b); if (i === 0) { b.classList.add("on"); buildBatch(m); }
   });

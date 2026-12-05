@@ -104,18 +104,26 @@
         g.beginPath(); g.arc(this.X(p.x), this.Y(p.y), 3, 0, 2 * Math.PI); g.fill();
       }
     }
+    // Радар: кеудедегі SG90 үстіндегі бір HC-SR04. Соңғы толық сканерлеудің әр бұрышы күңгірт сектор,
+    // ағымдағы сәуле жарқын, эхо доғамен белгіленеді
     cones(rb, us, U, alg) {
-      const g = this.g, S = this.S, c = Math.cos(rb.th), s = Math.sin(rb.th);
-      U.mount.forEach(([mx, my, ma], i) => {
-        const ox = rb.x + c * mx - s * my, oy = rb.y + s * mx + c * my, ang = rb.th + ma;
-        const d = us[i], echo = d < U.rmax - 1e-3, L = Math.min(d, U.rmax);
-        const X = this.X(ox), Y = this.Y(oy);
-        g.beginPath(); g.moveTo(X, Y); g.arc(X, Y, L * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.closePath();
-        const gr = g.createRadialGradient(X, Y, 0, X, Y, L * S);
-        gr.addColorStop(0, SOFT[alg] + ".30)"); gr.addColorStop(1, SOFT[alg] + ".04)");
-        g.fillStyle = gr; g.fill();
-        if (echo) { g.beginPath(); g.arc(X, Y, d * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.strokeStyle = COL[alg]; g.lineWidth = 2.5; g.stroke(); }
-      });
+      const g = this.g, S = this.S, c = Math.cos(rb.th), s = Math.sin(rb.th), R = U.radar;
+      const ox = rb.x + c * R.x - s * R.y, oy = rb.y + s * R.x + c * R.y, X = this.X(ox), Y = this.Y(oy);
+      const half = Math.min(U.fov, R.step) / 2;
+      for (const k in (rb.scan || {})) {
+        const ma = +k, d = rb.scan[k], ang = rb.th + ma, L = Math.min(d, U.rmax), echo = d < U.rmax - 1e-3;
+        g.beginPath(); g.moveTo(X, Y); g.arc(X, Y, L * S, -(ang + half), -(ang - half)); g.closePath();
+        g.fillStyle = SOFT[alg] + ".07)"; g.fill();
+        if (echo) { g.beginPath(); g.arc(X, Y, d * S, -(ang + half), -(ang - half)); g.strokeStyle = SOFT[alg] + ".55)"; g.lineWidth = 1.6; g.stroke(); }
+      }
+      const ang = rb.th + (rb.radarAng || 0), d = (us && us[0] != null) ? us[0] : U.rmax, echo = d < U.rmax - 1e-3, L = Math.min(d, U.rmax);
+      g.beginPath(); g.moveTo(X, Y); g.arc(X, Y, L * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.closePath();
+      const gr = g.createRadialGradient(X, Y, 0, X, Y, L * S);
+      gr.addColorStop(0, SOFT[alg] + ".38)"); gr.addColorStop(1, SOFT[alg] + ".06)");
+      g.fillStyle = gr; g.fill();
+      g.beginPath(); g.moveTo(X, Y); g.lineTo(X + Math.cos(ang) * L * S, Y - Math.sin(ang) * L * S);
+      g.strokeStyle = SOFT[alg] + ".7)"; g.lineWidth = 1.2; g.stroke();
+      if (echo) { g.beginPath(); g.arc(X, Y, d * S, -(ang + U.fov / 2), -(ang - U.fov / 2)); g.strokeStyle = COL[alg]; g.lineWidth = 2.5; g.stroke(); }
     }
     fan(rb, viz) {
       if (!viz || !viz.fan) return;
@@ -151,12 +159,12 @@
       if (collided) { g.beginPath(); g.arc(this.X(rb.x), this.Y(rb.y), (R + .02) * S, 0, 2 * Math.PI); g.fillStyle = "rgba(239,68,68,.25)"; g.fill(); }
       g.beginPath(); g.arc(this.X(rb.x), this.Y(rb.y), R * S, 0, 2 * Math.PI);
       g.strokeStyle = SOFT[alg] + ".6)"; g.lineWidth = 1.2; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
-      drawSpider(g, this.X(rb.x), this.Y(rb.y), rb.th, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], S);
+      drawSpider(g, this.X(rb.x), this.Y(rb.y), rb.th, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], S, rb.radarAng || 0);
     }
   }
 
-  // Паук-робот: дене (ESP32), 4 аяқ (иық + тізе SG90), алдында екі HC-SR04 (±20°)
-  function drawSpider(g, x, y, th, ph, sl, sr, color, k) {
+  // Паук-робот: дене (ESP32), 4 аяқ (иық + тізе SG90), кеудесінде радар: SG90 + бір HC-SR04 (ra — серво бұрышы)
+  function drawSpider(g, x, y, th, ph, sl, sr, color, k, ra) {
     g.save(); g.translate(x, y); g.rotate(-th);
     const legs = [[0.035, 0.03, Math.PI * 0.28, "L", 0], [0.035, -0.03, -Math.PI * 0.28, "R", 1],
                   [-0.035, 0.03, Math.PI * 0.72, "L", 1], [-0.035, -0.03, -Math.PI * 0.72, "R", 0]];
@@ -177,14 +185,13 @@
     g.strokeStyle = "rgba(15,23,42,.55)"; g.lineWidth = 1.2; g.stroke();
     g.fillStyle = "rgba(15,23,42,.55)"; g.fillRect(-0.03 * k, -0.022 * k, 0.045 * k, 0.044 * k);
     g.fillStyle = "#ef4444"; g.beginPath(); g.arc(-0.012 * k, 0, 0.004 * k, 0, 2 * Math.PI); g.fill();
-    for (const s of [1, -1]) {
-      g.save(); g.translate(0.062 * k, -s * 0.03 * k); g.rotate(-s * 0.35);
-      g.fillStyle = "#0e7490"; g.fillRect(-0.006 * k, -0.016 * k, 0.012 * k, 0.032 * k);
-      g.fillStyle = "#cbd5e1";
-      g.beginPath(); g.arc(0.004 * k, -0.008 * k, 0.0055 * k, 0, 2 * Math.PI); g.fill();
-      g.beginPath(); g.arc(0.004 * k, 0.008 * k, 0.0055 * k, 0, 2 * Math.PI); g.fill();
-      g.restore();
-    }
+    g.fillStyle = "#1e3a8a"; g.fillRect(0.04 * k, -0.012 * k, 0.026 * k, 0.024 * k);          // радар сервосы (SG90)
+    g.save(); g.translate(0.058 * k, 0); g.rotate(-(ra || 0));
+    g.fillStyle = "#0e7490"; g.fillRect(0.002 * k, -0.02 * k, 0.012 * k, 0.04 * k);           // HC-SR04 тақтасы
+    g.fillStyle = "#cbd5e1";
+    g.beginPath(); g.arc(0.016 * k, -0.01 * k, 0.0062 * k, 0, 2 * Math.PI); g.fill();
+    g.beginPath(); g.arc(0.016 * k, 0.01 * k, 0.0062 * k, 0, 2 * Math.PI); g.fill();
+    g.restore();
     g.restore();
   }
 
@@ -192,7 +199,7 @@
     const g = canvas.getContext("2d"), w = canvas.width;
     g.clearRect(0, 0, w, w); g.strokeStyle = "#24304d"; g.lineWidth = 1;
     for (let i = w / 8; i < w; i += w / 8) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, w); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); }
-    drawSpider(g, w / 2, w / 2, Math.PI / 2, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], w * 5.7);
+    drawSpider(g, w / 2, w / 2, Math.PI / 2, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], w * 5.7, rb.radarAng || 0);
   }
 
   // Уақыт графигі: series = [{color, t:[], y:[]}]

@@ -9,9 +9,10 @@
   // ===================== 1. ПАРАМЕТРЛЕР =====================
   const DEFAULTS = {
     ROBOT: { R: 0.10, b: 0.12, vmax: 0.08, vmin: -0.03, wmax: 1.2, av: 0.15, aw: 1.8, stride_max: 20.0, gait_T: 0.6 },
-    SIM: { dt: 0.1, t_max: 120.0, goal_tol: 0.06 },
+    SIM: { dt: 0.1, t_max: 180.0, goal_tol: 0.06 },
     ARENA: [3.0, 2.0],
-    US: { mount: [[0.07, 0.035, 20 * Math.PI / 180], [0.07, -0.035, -20 * Math.PI / 180]],
+    // 1 × HC-SR04 кеудедегі SG90 сервосының үстінде: радар сияқты ±span аралығында step қадаммен сканерлейді (10 Гц)
+    US: { radar: { x: 0.07, y: 0.0, span: 60 * Math.PI / 180, step: 20 * Math.PI / 180 },
           fov: 30 * Math.PI / 180, rmin: 0.02, rmax: 0.8, noise: 0.005, rays: 7, memory: 8.0, use_range: 0.5 },
     DWA: { nv: 7, nw: 15, horizon: 2.0, lookahead: 0.35, alpha: 1.0, beta: 0.6, gamma: 0.8, delta: 1.2, safety: 0.02 },
     TEB: { n: 12, lookahead: 0.9, iters: 12, d_safe: 0.12, w_obs: 0.8, w_smooth: 0.35, w_path: 0.15, step: 0.5, k_w: 2.5 },
@@ -206,7 +207,7 @@
     return resample(path, 0.03);
   }
 
-  // ===================== 4. ҚАБЫЛДАУ: 2 × HC-SR04 =====================
+  // ===================== 4. ҚАБЫЛДАУ: РАДАР (SG90 + HC-SR04) =====================
   class Perception {
     constructor(world, mode, rnd, noise, cfg) {
       this.w = world; this.mode = mode; this.rnd = rnd; this.noise = noise; this.cfg = cfg;
@@ -227,9 +228,9 @@
       }
       return best;
     }
-    // Бір сенсордан өлшеу: нақты әлемге сәуле жібереміз, нүктелер жадын жаңартамыз
-    sense(rb, idx, t) {
-      const U = this.cfg.US, [mx, my, ma] = U.mount[idx];
+    // Радардан бір өлшеу (серво бұрышы ma): нақты әлемге сәуле жібереміз, нүктелер жадын жаңартамыз
+    sense(rb, ma, t) {
+      const U = this.cfg.US, mx = U.radar.x, my = U.radar.y;
       const c = Math.cos(rb.th), s = Math.sin(rb.th);
       const ox = rb.x + c * mx - s * my, oy = rb.y + s * mx + c * my, ang = rb.th + ma;
       let r = this.raycast(ox, oy, ang);
@@ -246,6 +247,11 @@
       this._conf = null;
       if (r >= U.rmax - 1e-3) return { r: U.rmax, hits: [] };
       if (r > U.use_range) return { r, hits: [] };
+      // Эхоны картадағы кедергі түсіндіре ме? Конустың кез келген сәулесі r қашықтықта картадағы бетке тисе — бұл белгілі кедергі
+      for (let k = 0; k < U.rays; k++) {
+        const a = ang - U.fov / 2 + U.fov * k / (U.rays - 1), qx = ox + r * Math.cos(a), qy = oy + r * Math.sin(a);
+        if (Math.min(sdfBoxes(qx, qy, this.Bmap), sdfCircles(qx, qy, this.Cmap, 0)) < 0.04) return { r, hits: [] };
+      }
       const hits = [];
       for (const f of [-0.33, 0, 0.33]) {
         const a = ang + f * U.fov / 2, px = ox + r * Math.cos(a), py = oy + r * Math.sin(a);
@@ -289,6 +295,12 @@
     if (s > RB.vmax) { const k = RB.vmax / s; v *= k; w *= k; }
     return [v, w];
   }
+  // Радардың сканерлеу реті: -span ... +span ... -span (ары-бері)
+  function radarSeq(U) {
+    const n = Math.max(1, Math.round(U.radar.span / U.radar.step)), a = [];
+    for (let i = -n; i <= n; i++) a.push(i * U.radar.span / n);
+    return a.concat(a.slice(1, -1).reverse());
+  }
   // (v, ω) -> сол және оң аяқтардың иық бұрышы, градус (main.py: HIP_SWING)
   function strides(v, w, RB) {
     const vl = v - w * RB.b / 2, vr = v + w * RB.b / 2, k = RB.stride_max / RB.vmax;
@@ -305,7 +317,8 @@
       this.pidx = 0; this.band = null; this.tBand = null;
       this.lastReplan = -9; this.progIdx = 0; this.progT = 0; this.rotating = false;
       this.recoverUntil = -1; this.recoveries = 0; this.safetyCount = 0; this.replans = 0;
-      this.us = [cfg.US.rmax, cfg.US.rmax]; this.hits = []; this.viz = {};
+      this.seq = radarSeq(cfg.US); this.rk = 0; this.radarAng = 0; this.scan = {};
+      this.us = [cfg.US.rmax]; this.hits = []; this.viz = {};
       this.L = 0; this.T = 0; this.tp = 0; this.k = 0; this.nc = 0; this.dmin = 9; this.clear = 9;
       this.etrSum = 0; this.smooth = 0; this.inCol = false; this.done = false; this.ok = false;
       this.trail = [[this.x, this.y]]; this.log = [];
@@ -321,7 +334,7 @@
       if (blocked || stuck) {
         this.lastReplan = this.T;
         const p = astar((x, y) => this.per.sdfStatic(x, y), [this.x, this.y], this.w.goal, this.cfg);
-        if (p) { this.path = p; this.pidx = 0; this.band = null; this.tBand = null; this.progIdx = 0; this.progT = this.T; this.replans++; }
+        if (p) { this.path = p; this.pidx = 0; this.progIdx = 0; this.progT = this.T; this.replans++; this.band = null; this.tBand = null; }
       }
     }
     lookahead(dist) {
@@ -431,6 +444,10 @@
       }
       this.band = B;
       const [tt, vp] = this.timing(B, final, this.tBand); this.tBand = tt;
+      // таспа өтпейтін жерге тұрып қалса (аралық тым тар) - келесі циклде маршруттан қайта құрылады
+      let bad = false;
+      for (let i = 1; i < N; i++) if (this.per.sdf(B[i][0], B[i][1], 0) - RB.R < 0.005) { bad = true; break; }
+      if (bad || tt[N - 1] > 4 * T.lookahead / RB.vmax) { this.band = null; this.tBand = null; }
       let k = 1; while (k < N - 1 && hyp(B[k][0] - this.x, B[k][1] - this.y) < 0.08) k++;
       const eA = wrap(Math.atan2(B[k][1] - this.y, B[k][0] - this.x) - this.th);
       if (Math.abs(eA) > 1.0) this.rotating = true; else if (Math.abs(eA) < 0.5) this.rotating = false;
@@ -474,8 +491,9 @@
       if (hyp(this.w.goal[0] - this.x, this.w.goal[1] - this.y) < this.cfg.SIM.goal_tol) {
         this.done = true; this.ok = this.nc === 0; this.v = 0; this.wz = 0; return;
       }
-      const si = tick % 2;                                       // сенсорлар кезектесіп өлшейді
-      const m = this.per.sense(this, si, this.w.t); this.us[si] = m.r; this.hits = m.hits;
+      const ra = this.seq[this.rk++ % this.seq.length];        // радар келесі бұрышқа бұрылады
+      const m = this.per.sense(this, ra, this.w.t); this.radarAng = ra; this.us[0] = m.r; this.hits = m.hits;
+      this.scan[ra.toFixed(3)] = m.r;
       this.maybeReplan();
       const t0 = performance.now();
       let [v, w] = this.alg === "DWA" ? this.planDWA() : this.planTEB();
@@ -541,5 +559,5 @@
                 ["eg", "e_g, м"], ["Rs", "R_s, %"], ["etr", "e_tr, м"], ["eta", "η_L, %"], ["smooth", "Тегістік, рад/с²"]];
 
   root.V14 = { DEFAULTS, SCENARIOS, ALGS, KEYS, clone, wrap, clamp, RNG, World, Perception, Spider, Sim, astar,
-               legLimit, strides, sdfBoxes, sdfCircles, resample };
+               legLimit, strides, sdfBoxes, sdfCircles, resample, radarSeq };
 })(typeof self !== "undefined" ? self : this);
