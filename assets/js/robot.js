@@ -131,7 +131,7 @@
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
   const CAL_KEY = "spider14_cal_v1";
-  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, span: 60, rstep: 20, trim: 0, rsign: 1, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
+  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, span: 60, rstep: 20, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
   const CAL_UI = [
@@ -197,6 +197,12 @@
     }
     $("stepInfo").textContent = `Қазіргі STEP_M = ${(cal.step * 1000).toFixed(0)} мм. Тест кезінде одометрия бойынша ${(cal.vmax * 10 * 100).toFixed(0)} см жүруі керек.`;
   }
+  let learn = null, rec = null, recT0 = 0;
+  function selfText() {
+    const k = Object.keys(cal.self || {}).map(Number).sort((a, b) => b - a);
+    $("selfInfo").textContent = k.length ? "Елемейтін эхолар: " + k.map(d => `${d > 0 ? "+" : ""}${d}° < ${(cal.self[d] * 100).toFixed(0)} см`).join(", ")
+                                         : "Әзірге үйретілмеген: барлық эхо есептеледі.";
+  }
   let cfg, room, world, bot, tel = null, lastTel = 0, rate = 0, rateCnt = 0, rateT = performance.now(), held = null, heldTimer = null;
 
   function log(s) {
@@ -243,10 +249,14 @@
     // Радар өлшемдері: [бұрыш °, қашықтық м]. Ескі прошивка (us: [..]) болса, алғашқы мәнді тура алға деп аламыз
     const rs = Array.isArray(d.rs) ? d.rs : (Array.isArray(d.us) && typeof d.us[0] === "number" ? [[0, d.us[0]]] : []);
     const RD = cfg.US.radar, c = Math.cos(bot.th), s = Math.sin(bot.th);
+    if (rec) rec.push({ t: +((now - recT0) / 1000).toFixed(2), tel: d });
     for (const it of rs) {
       if (!Array.isArray(it) || typeof it[1] !== "number") continue;
-      const ma = it[0] * Math.PI / 180;
+      const ma = it[0] * Math.PI / 180, deg = Math.round(it[0]);
       let r = it[1];
+      if (learn) (learn[deg] = learn[deg] || []).push(r);                          // өз аяғын үйрену
+      const selfR = (cal.self || {})[deg];
+      if (selfR && r < selfR) r = cfg.US.rmax;                                     // бұл — роботтың өз аяғы
       if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын (өз аяғы) — елемейміз
       r = Math.min(r, cfg.US.rmax);
       bot.us[0] = r; bot.radarAng = ma; bot.scan[ma.toFixed(3)] = r;
@@ -274,6 +284,7 @@
     bot.tp += performance.now() - t0; bot.k++;
     link && link.send({ c: "vw", v: +v.toFixed(4), w: +w.toFixed(3) });
     bot.cmd = [v, w];
+    if (rec) rec.push({ t: +((performance.now() - recT0) / 1000).toFixed(2), cmd: [+v.toFixed(4), +w.toFixed(3)], path: bot.replans, conf: bot.per.confirmed().length });
   }
 
   function setAuto(on) {
@@ -340,6 +351,37 @@
       link.send({ c: "spd", v: spd });
       link.send({ c: "cfg", v: calToRobot() });
     } catch (e) { log("Қате: " + e.message); onState("off", "Қосылмаған"); }
+  };
+  $("bSelfLearn").onclick = () => {
+    if (!link) { log("Алдымен роботқа қосылыңыз"); return; }
+    if (learn) return;
+    setAuto(false); link.send({ c: "stop" });
+    learn = {}; $("bSelfLearn").querySelector("span").textContent = "Үйренуде…";
+    log("Өз аяғын үйрену: 5 с, роботты қозғалтпа");
+    setTimeout(() => {
+      const res = {};
+      for (const k in learn) {
+        const a = learn[k], short = a.filter(r => r < 0.30);
+        if (a.length >= 2 && short.length >= 0.5 * a.length) res[k] = Math.min(0.35, Math.max(...short) + 0.05);
+      }
+      learn = null; cal.self = res; $("bSelfLearn").querySelector("span").textContent = "Үйрену: 5 с";
+      bot.per.pts = []; bot.scan = {};
+      try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {}
+      selfText(); replanGlobal(); draw();
+      log(Object.keys(res).length ? "Үйрендім. " + $("selfInfo").textContent : "Үйрендім: өз аяғы көрінбейді, сүзгі керек емес");
+    }, 5000);
+  };
+  $("bSelfClear").onclick = () => { cal.self = {}; try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {} selfText(); log("Өз аяғын сүзу тазартылды"); };
+  $("bRec").onclick = () => {
+    if (rec) { $("bRec").querySelector("span").textContent = "Жазу"; $("bRecDl").disabled = false; log(`Жазба тоқтады: ${rec.length} жол`); recDone = rec; rec = null; return; }
+    rec = []; recT0 = performance.now(); $("bRec").querySelector("span").textContent = "Тоқтату"; $("bRecDl").disabled = true; log("Жазу басталды");
+  };
+  let recDone = null;
+  $("bRecDl").onclick = () => {
+    if (!recDone) return;
+    const blob = new Blob([JSON.stringify({ fw: tel && tel.fw, alg, goal: world.goal, room, cal, rows: recDone })], { type: "application/json" });
+    const a = document.createElement("a"), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    a.href = URL.createObjectURL(blob); a.download = `spider_log_${ts}.json`; a.click(); URL.revokeObjectURL(a.href);
   };
   $("bCalDef").onclick = () => { cal = Object.assign({}, CAL_DEF); buildCal(); calChanged(); log("Баптау әдепкі мәндерге қайтарылды"); };
   // Қадам калибровкасы: 10 с бойы v = vmax командасы, сосын нақты жолды өлшеп енгізу
@@ -421,6 +463,7 @@
   window.addEventListener("resize", () => { if (!$("view-robot").hidden) show(); });
 
   buildCal();
+  selfText();
   setupWorld();
   log("Панель дайын. Байланыс түрін таңдап, «Қосылу» батырмасын бас.");
   window.RobotPanel = { show };

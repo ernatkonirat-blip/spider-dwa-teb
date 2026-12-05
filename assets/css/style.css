@@ -41,6 +41,7 @@ a{color:inherit}
 .card h2 svg{width:15px;height:15px}
 .phead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
 .phead h2{margin:0}
+.row-inl{display:flex;gap:6px}
 .note{font-size:12px;color:var(--mute);margin-top:8px}
 .spacer{flex:1}
 

@@ -14,6 +14,7 @@
     fit(W, H) {
       this.W = W; this.H = H;
       const w = this.cv.parentElement.clientWidth, dpr = window.devicePixelRatio || 1;
+      if (w <= 2 * this.PAD) return;                     // бет жасырын (ені 0) — өлшемді өзгертпейміз
       this.S = (w - 2 * this.PAD) / W;
       const h = H * this.S + 2 * this.PAD;
       this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr); this.cv.style.height = h + "px";

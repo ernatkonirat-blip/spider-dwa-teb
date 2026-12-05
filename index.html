@@ -190,7 +190,9 @@
         <div class="canvas-wrap"><canvas id="rcv"></canvas><div class="hint" id="rhint">Мақсатты қою үшін «Мақсат қою» таңдап, картаны бас</div></div>
       </div>
       <div class="card">
-        <h2><svg class="i"><use href="#i-monitor"/></svg>Журнал</h2>
+        <div class="phead"><h2><svg class="i"><use href="#i-monitor"/></svg>Журнал</h2>
+          <div class="row-inl"><button class="btn ghost sm" id="bRec" title="Телеметрия мен командаларды жазу (талдау үшін)"><svg class="i"><use href="#i-play"/></svg><span>Жазу</span></button>
+          <button class="btn ghost sm" id="bRecDl" disabled title="Жазбаны JSON файл етіп жүктеу"><svg class="i"><use href="#i-download"/></svg>Жүктеу</button></div></div>
         <pre class="log" id="rlog"></pre>
       </div>
     </div>
@@ -230,6 +232,13 @@
             <label class="inl"><input type="number" id="stepMeas" placeholder="см" min="1" max="300" step="0.5"> см</label>
             <button class="btn primary" id="bStepApply">Қолдану</button></div>
           <div class="note" id="stepInfo"></div>
+        </div>
+        <div class="pgroup">
+          <h3><i style="background:#0e7490"></i>Радар: өз аяғын сүзу</h3>
+          <p class="note" style="margin:0 0 8px">Радар шеткі бұрыштарда роботтың өз аяғын көруі мүмкін, сонда сайт оны кедергі деп ойлайды. Роботты бос жерге қой (айналасында 30 см ішінде зат болмасын), «Үйрену» бас: 5 с ішінде радар әр бұрышта өз аяғын қай қашықтықта көретінін есте сақтайды да, кейін сол эхоларды елемейді.</p>
+          <div class="calrow"><button class="btn" id="bSelfLearn"><svg class="i"><use href="#i-radar"/></svg><span>Үйрену: 5 с</span></button>
+            <button class="btn ghost" id="bSelfClear"><svg class="i"><use href="#i-trash"/></svg>Тазарту</button></div>
+          <div class="note" id="selfInfo"></div>
         </div>
         <p class="note" id="calNote">Өзгерістер браузерде сақталады және роботқа жіберіледі (роботтың жадына cfg.json болып жазылады).</p>
       </div>
