@@ -137,7 +137,7 @@
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
   const CAL_KEY = "rover14_cal_v1";
   const CAL_DEF = { rmax: 1.2, use: 0.9, rmin: 0.04, span: 60, rstep: 15, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.25, wmax: 2.0, R: 0.14, goal: 0.08,
-                    vfull: 0.5, dead: 0.35, bal: 0, turn: 1.0, yaw: 1 };
+                    vfull: 0.5, dead: 0.35, bal: 0, turn: 1.0, yaw: 1, linv: false, rinv: true };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
   const CAL_UI = [
@@ -156,6 +156,8 @@
       ["R", "Робот радиусы (қауіпсіздік)", 0.10, 0.25, 0.005, v => (v * 100).toFixed(1) + " см"],
       ["goal", "Мақсатқа жету дәлдігі", 0.04, 0.25, 0.01, v => (v * 100).toFixed(0) + " см"]]],
     ["Моторлар және одометрия", "#22c55e", [
+      ["linv", "Сол жақ моторлардың бағытын кері ету", "bool"],
+      ["rinv", "Оң жақ моторлардың бағытын кері ету", "bool"],
       ["vfull", "PWM 100% кездегі жылдамдық", 0.2, 1.2, 0.01, v => (v * 100).toFixed(0) + " см/с"],
       ["dead", "Моторлар қозғала бастайтын PWM", 0, 0.7, 0.01, v => (v * 100).toFixed(0) + "%"],
       ["bal", "Сол / оң теңгерім (түзу жүру)", -0.2, 0.2, 0.01, v => (v > 0 ? "оң +" : v < 0 ? "сол +" : "") + (Math.abs(v) * 100).toFixed(0) + "%"],
@@ -170,7 +172,7 @@
   }
   function calToRobot() {
     return { rmax: cal.rmax, rmin: cal.rmin, span: cal.span, rstep: cal.rstep, trim: cal.trim, rsign: cal.rsign, vmax: cal.vmax, wmax: cal.wmax,
-             vfull: cal.vfull, dead: cal.dead, bal: cal.bal, turn: cal.turn, yaw: cal.yaw };
+             vfull: cal.vfull, dead: cal.dead, bal: cal.bal, turn: cal.turn, yaw: cal.yaw, linv: cal.linv ? 1 : 0, rinv: cal.rinv ? 1 : 0 };
   }
   let calTimer = null;
   function calChanged() {

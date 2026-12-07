@@ -1,4 +1,4 @@
-# main.py v14.1 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
+# main.py v14.2 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
 #
 # Жабдық: ESP32 (кеңейту платасы), L298N + 4 × DC мотор (сол жақ жұбы / оң жақ жұбы параллель),
 #         алдыңғы SG90 үстінде VL53L0X лазер датчигі (радар), MPU-6050 гироскоп, 2 × 18650.
@@ -30,7 +30,7 @@ WIFI_TXPOWER = 8
 # --- Моторлар (rover_test.py тексеруінен: сол жақ — L298N B каналы, оң жақ — A каналы) ---
 L_EN, L_IN1, L_IN2 = 13, 32, 33
 R_EN, R_IN1, R_IN2 = 25, 26, 27
-L_INV, R_INV = False, False      # бір жақ кері айналса — True
+L_INV, R_INV = False, True       # бір жақ кері айналса — True (сайттан да өзгертуге болады). Тексеру: оң жақ кері
 PWM_FREQ = 1000
 
 # --- Кинематика және жылдамдық моделі (сайттағы «Баптау және калибровка» панелінен өзгереді) ---
@@ -62,7 +62,7 @@ YAW_SIGN = +1
 ZUPT_LIMIT = 3.0
 ZUPT_ALPHA = 0.02
 W_KP, W_KI = 0.6, 2.0    # ω гироскоп реттегіші
-FW_VERSION = "14.1"
+FW_VERSION = "14.2"
 
 
 def log(msg):
@@ -476,11 +476,11 @@ def handle_cmd(line):
 def get_cfg():
     return {"rmax": TOF_RMAX, "rmin": TOF_RMIN, "span": R_SPAN, "rstep": R_STEP, "trim": R_TRIM, "rsign": R_SIGN,
             "settle": R_SETTLE, "vmax": VMAX, "wmax": WMAX, "vfull": VFULL, "dead": DEAD, "bal": BAL,
-            "turn": TURN_K, "yaw": YAW_SIGN}
+            "turn": TURN_K, "yaw": YAW_SIGN, "linv": int(L_INV), "rinv": int(R_INV)}
 
 
 def apply_cfg(d, save=True):
-    global TOF_RMAX, TOF_RMIN, R_SPAN, R_STEP, R_TRIM, R_SIGN, R_SETTLE, VMAX, WMAX, VFULL, DEAD, BAL, TURN_K, YAW_SIGN
+    global TOF_RMAX, TOF_RMIN, R_SPAN, R_STEP, R_TRIM, R_SIGN, R_SETTLE, VMAX, WMAX, VFULL, DEAD, BAL, TURN_K, YAW_SIGN, L_INV, R_INV
     try:
         if "rmax" in d:
             TOF_RMAX = clamp(float(d["rmax"]), 0.3, 2.0)
@@ -511,6 +511,10 @@ def apply_cfg(d, save=True):
             TURN_K = clamp(float(d["turn"]), 0.3, 4.0)
         if "yaw" in d:
             YAW_SIGN = -1 if int(d["yaw"]) < 0 else 1
+        if "linv" in d:
+            L_INV = bool(d["linv"])
+        if "rinv" in d:
+            R_INV = bool(d["rinv"])
         if save:
             with open("cfg.json", "w") as f:
                 f.write(json.dumps(get_cfg()))
