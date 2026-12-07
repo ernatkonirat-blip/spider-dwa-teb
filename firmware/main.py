@@ -1,4 +1,4 @@
-# main.py v14.2 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
+# main.py v14.3 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
 #
 # Жабдық: ESP32 (кеңейту платасы), L298N + 4 × DC мотор (сол жақ жұбы / оң жақ жұбы параллель),
 #         алдыңғы SG90 үстінде VL53L0X лазер датчигі (радар), MPU-6050 гироскоп, 2 × 18650.
@@ -62,7 +62,8 @@ YAW_SIGN = +1
 ZUPT_LIMIT = 3.0
 ZUPT_ALPHA = 0.02
 W_KP, W_KI = 0.6, 2.0    # ω гироскоп реттегіші
-FW_VERSION = "14.2"
+FRONT_STOP = 0.12        # роботтың өз қорғанысы: алдында (±20°) осыдан жақын зат болса, алға жүрмейді, м
+FW_VERSION = "14.3"
 
 
 def log(msg):
@@ -111,7 +112,9 @@ scan_req = False
 gyro_req = [False]
 telemetry_line = "{}"
 MANUAL_WATCHDOG = 900
-AUTO_WATCHDOG = 600
+AUTO_WATCHDOG = 400
+front_block = 0           # алдыңғы кедергі көрінген уақыт (ms)
+outbox = []               # сайтқа жіберілетін бір реттік хабарлар (телеметриямен араласпау үшін)
 
 # ======================= МОТОРЛАР =======================
 pwm_l = PWM(Pin(L_EN), freq=PWM_FREQ)
@@ -265,6 +268,9 @@ async def motion_loop():
             tv, tw = action_target(now)
         else:
             tv, tw = 0.0, 0.0
+        # өз қорғанысы: сайт кешіксе де, алдыңғы кедергіге соқпау үшін алға жүруді тоқтатамыз (бұрылуға, артқа жүруге болады)
+        if tv > 0 and time.ticks_diff(now, front_block) < 400:
+            tv = 0.0
         tv, tw = wheel_limit(tv, tw)
         v_now = clamp(tv, v_now - AV * dt, v_now + AV * dt)
         w_now = clamp(tw, w_now - AW * dt, w_now + AW * dt)
@@ -366,6 +372,8 @@ async def radar_loop():
             d = await tof_measure()
             ra_now, us[0] = ang, d
             rs_buf.append([ang, round(d, 3)])
+            if abs(ang) <= 20 and d < FRONT_STOP:
+                front_block_set()
             if len(rs_buf) > 16:
                 rs_buf.pop(0)
         except Exception as e:
@@ -536,8 +544,12 @@ def load_cfg():
 
 
 def reply(obj):
-    if ble_uart:
-        ble_uart.send(json.dumps(obj))
+    outbox.append(json.dumps(obj))           # telemetry_loop жібереді (BLE пакеттері араласпасын)
+
+
+def front_block_set():
+    global front_block
+    front_block = time.ticks_ms()
 
 
 def take_rs():
@@ -632,7 +644,11 @@ async def telemetry_loop():
     while True:
         telemetry_line = make_telemetry()
         if ble_uart:
+            while outbox:
+                ble_uart.send(outbox.pop(0))
             ble_uart.send(telemetry_line)
+        else:
+            del outbox[:]
         await sleep_ms(100)
 
 

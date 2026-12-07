@@ -28,7 +28,7 @@
 
   // ===================== Байланыс түрлері =====================
   class BleLink {
-    constructor(onMsg, onState) { this.onMsg = onMsg; this.onState = onState; this.buf = ""; this.q = Promise.resolve(); this.pending = 0; }
+    constructor(onMsg, onState) { this.onMsg = onMsg; this.onState = onState; this.buf = ""; this.queue = []; this.busy = false; }
     async connect() {
       if (!navigator.bluetooth) throw new Error("Бұл браузерде Web Bluetooth жоқ. Chrome немесе Edge қолданыңыз.");
       this.onState("wait", "Құрылғы таңдалуда…");
@@ -46,17 +46,27 @@
       this.buf += s; let i;
       while ((i = this.buf.indexOf("\n")) >= 0) { const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1); if (line) this.onMsg(line); }
     }
+    // Кезек: жылдамдық / қолмен командасының тек соңғысы сақталады, STOP кезектің басына шығып, ескі қозғалыс командаларын өшіреді
     send(obj) {
       if (!this.rx) return;
-      if (obj.c === "vw" && this.pending > 2) return;            // кезек толса, ескі жылдамдық командасын тастаймыз
-      const data = new TextEncoder().encode(JSON.stringify(obj) + "\n");
-      this.pending++;
-      this.q = this.q.then(async () => {
-        for (let i = 0; i < data.length; i += 20) {
-          const chunk = data.slice(i, i + 20);
-          if (this.rx.writeValueWithoutResponse) await this.rx.writeValueWithoutResponse(chunk); else await this.rx.writeValue(chunk);
+      const q = this.queue;
+      if (obj.c === "stop") { this.queue = q.filter(o => o.c !== "vw" && o.c !== "m"); this.queue.unshift(obj); }
+      else if (obj.c === "vw" || obj.c === "m") { const i = q.findIndex(o => o.c === obj.c); if (i >= 0) q[i] = obj; else q.push(obj); }
+      else q.push(obj);
+      this.pump();
+    }
+    async pump() {
+      if (this.busy) return;
+      this.busy = true;
+      const wr = chunk => Promise.race([
+        this.rx.writeValueWithoutResponse ? this.rx.writeValueWithoutResponse(chunk) : this.rx.writeValue(chunk),
+        new Promise(res => setTimeout(res, 400))]);                // жазу ілініп қалса, кезек тұрып қалмасын
+      try {
+        while (this.queue.length && this.rx) {
+          const data = new TextEncoder().encode(JSON.stringify(this.queue.shift()) + "\n");
+          for (let i = 0; i < data.length; i += 20) { try { await wr(data.slice(i, i + 20)); } catch (e) {} }
         }
-      }).catch(() => {}).finally(() => { this.pending--; });
+      } finally { this.busy = false; }
     }
     disconnect() { try { this.dev && this.dev.gatt.connected && this.dev.gatt.disconnect(); } catch (e) {} this.onState("off", "Қосылмаған"); }
   }
@@ -136,7 +146,7 @@
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
   const CAL_KEY = "rover14_cal_v1";
-  const CAL_DEF = { rmax: 1.2, use: 0.9, rmin: 0.04, span: 60, rstep: 15, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.25, wmax: 2.0, R: 0.14, goal: 0.08,
+  const CAL_DEF = { rmax: 1.2, use: 0.9, rmin: 0.04, span: 60, rstep: 15, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.25, wmax: 2.0, R: 0.14, goal: 0.10,
                     vfull: 0.5, dead: 0.35, bal: 0, turn: 1.0, yaw: 1, linv: false, rinv: true };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
@@ -283,9 +293,15 @@
   }
 
   // Сайттағы «ми»: әр телеметрия келгенде DWA немесе TEB арқылы (v, ω) есептеп, роботқа жібереміз
+  let goalBest = 9;
   function brain() {
-    if (Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y) < cfg.SIM.goal_tol + 0.02) {
-      link && link.send({ c: "stop" }); setAuto(false); log("Мақсатқа жетті"); return;
+    const dg = Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y);
+    if (dg < cfg.SIM.goal_tol + 0.02) {
+      link && link.send({ c: "stop" }); setAuto(false); log(`Мақсатқа жетті (${(dg * 100).toFixed(0)} см)`); return;
+    }
+    goalBest = Math.min(goalBest, dg);
+    if (goalBest < 0.25 && dg > goalBest + 0.06) {                 // мақсаттың жанынан өтіп, алыстай бастады
+      link && link.send({ c: "stop" }); setAuto(false); log(`Мақсатқа жетті: жанынан ${(goalBest * 100).toFixed(0)} см қашықтықта өтті`); return;
     }
     bot.alg = alg;
     bot.maybeReplan();
@@ -294,6 +310,7 @@
     if (bot.T < bot.recoverUntil) { v = cfg.ROBOT.vmin; w = 0; }
     [v, w] = V.legLimit(v, w, cfg.ROBOT);
     [v, w] = bot.safety(v, w);
+    if (dg < 0.35) v = Math.min(v, 0.04 + 0.6 * dg);              // мақсатқа жақындағанда баяулау
     bot.tp += performance.now() - t0; bot.k++;
     link && link.send({ c: "vw", v: +v.toFixed(4), w: +w.toFixed(3) });
     bot.cmd = [v, w];
@@ -428,7 +445,7 @@
     if (auto) { setAuto(false); return; }
     world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
     world.start = [bot.x, bot.y, bot.th];
-    bot.done = false; bot.lastReplan = -9; bot.progT = bot.T; bot.progIdx = 0;
+    bot.done = false; bot.lastReplan = -9; bot.progT = bot.T; bot.progIdx = 0; goalBest = 9;
     replanGlobal(); setAuto(true); log(`Автономды режим: ${alg}, мақсат (${world.goal[0].toFixed(2)}, ${world.goal[1].toFixed(2)})`);
   };
   $("bStopAll").onclick = () => { setAuto(false); link && link.send({ c: "stop" }); log("STOP"); };
@@ -464,6 +481,9 @@
   document.querySelectorAll(".acts button").forEach(b => b.onclick = () => { if (!link) return; setAuto(false); link.send({ c: "act", k: b.dataset.a }); });
   const keymap = { ArrowUp: "F", ArrowDown: "B", ArrowLeft: "L", ArrowRight: "R" };
   document.addEventListener("keydown", e => {
+    if (!$("view-robot").hidden && (e.code === "Escape" || e.code === "Space") && !/INPUT/.test(document.activeElement.tagName)) {
+      e.preventDefault(); $("bStopAll").click(); return;                 // Esc / Space — апаттық тоқтату
+    }
     if ($("view-robot").hidden || !keymap[e.code] || e.repeat || /INPUT/.test(document.activeElement.tagName)) return;
     e.preventDefault(); const b = document.querySelector(`.pad button[data-k="${keymap[e.code]}"]`); b && b.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1 }));
   });
