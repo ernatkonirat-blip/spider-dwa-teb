@@ -1,4 +1,4 @@
-# main.py v14.4 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
+# main.py v15.0 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
 #
 # Жабдық: ESP32 (кеңейту платасы), L298N + 4 × DC мотор (сол жақ жұбы / оң жақ жұбы параллель),
 #         алдыңғы SG90 үстінде VL53L0X лазер датчигі (радар), MPU-6050 гироскоп, 2 × 18650.
@@ -56,6 +56,11 @@ R_SETTLE = 25            # серво бұрылғаннан кейін күту
 TOF_RMAX = 1.2           # көру қашықтығы, м
 TOF_RMIN = 0.03          # одан жақынын елемеу, м
 
+# --- LM393 энкодерлері (әр жақта біреу). GPIO 34/35 тек кіріс, VCC 3.3V ---
+ENC_L, ENC_R = 34, 35
+ENC_N = 20               # дискідегі тесік саны
+WHEEL_D = 0.065          # дөңгелек диаметрі, м
+
 # --- Артқы HC-SR04 (артқа жүргенде соқпау үшін). GPIO 21/22 — I2C, оларға ҚОСУҒА БОЛМАЙДЫ ---
 REAR_TRIG, REAR_ECHO = 18, 19    # ECHO -> кернеу бөлгіш (1 кОм / 2 кОм) арқылы
 REAR_STOP = 0.15                 # артында осыдан жақын зат болса, артқа жүрмейді, м
@@ -69,7 +74,7 @@ ZUPT_LIMIT = 3.0
 ZUPT_ALPHA = 0.02
 W_KP, W_KI = 0.6, 2.0    # ω гироскоп реттегіші
 FRONT_STOP = 0.12        # роботтың өз қорғанысы: алдында (±20°) осыдан жақын зат болса, алға жүрмейді, м
-FW_VERSION = "14.4"
+FW_VERSION = "15.0"
 
 
 def log(msg):
@@ -115,6 +120,8 @@ us = [TOF_RMAX]
 ra_now = 0
 rs_buf = []
 scan_req = False
+scan_par = (-90, 90, 10)
+scan_done = [False]
 gyro_req = [False]
 telemetry_line = "{}"
 MANUAL_WATCHDOG = 900
@@ -241,7 +248,11 @@ def action_target(now):
             action, mode = None, "idle"
             return 0.0, 0.0
         return 0.15, (0.9 if el < T else -0.9)
-    if action in ("SCAN", "GYRO"):
+    if action == "SCAN":
+        if scan_done[0] or el > 4.0:                          # сканерлеу бітісімен бос
+            action, mode = None, "idle"
+        return 0.0, 0.0
+    if action == "GYRO":
         if el > 3.0:
             action, mode = None, "idle"
         return 0.0, 0.0
@@ -367,14 +378,18 @@ async def radar_loop():
                 tof_init()
             continue
         try:
-            if scan_req:                                     # 180° толық сканерлеу (робот тұрады)
+            if scan_req:                                     # сайт сұраған сканерлеу (робот тұрады): a0..a1, қадам s
                 scan_req = False
-                for ang in range(-90, 91, 10):
+                a0, a1, st = scan_par
+                first = True
+                for ang in range(a0, a1 + 1, st):
                     servo_set(ang)
-                    await sleep_ms(60 if ang > -90 else 300)
+                    await sleep_ms(300 if first else 20 + 2 * st)
+                    first = False
                     d = await tof_measure()
                     ra_now, us[0] = ang, d
                     rs_buf.append([ang, round(d, 3)])
+                scan_done[0] = True
                 seq, k = RADAR_SEQ[0], 0
             if seq is not RADAR_SEQ[0]:
                 seq, k = RADAR_SEQ[0], 0
@@ -395,8 +410,38 @@ async def radar_loop():
             await sleep_ms(50)
 
 
+# ======================= LM393 ЭНКОДЕРЛЕРІ =======================
+enc = [0, 0]              # импульс саны (бағыты PWM таңбасынан)
+enc_t = [0, 0]
+enc_ok = False
+enc_last_pulse = 0
+
+
+def _enc_irq(i):
+    def h(pin):
+        global enc_last_pulse
+        now = time.ticks_us()
+        if time.ticks_diff(now, enc_t[i]) < 1500:            # дірілден сақтану (1,5 мс)
+            return
+        enc_t[i] = now
+        enc[i] += 1 if (pl_now if i == 0 else pr_now) >= 0 else -1
+        enc_last_pulse = time.ticks_ms()
+    return h
+
+
+try:
+    _el = Pin(ENC_L, Pin.IN)
+    _er = Pin(ENC_R, Pin.IN)
+    _el.irq(trigger=Pin.IRQ_RISING, handler=_enc_irq(0))
+    _er.irq(trigger=Pin.IRQ_RISING, handler=_enc_irq(1))
+except Exception as e:
+    print("Энкодер қатесі:", e)
+
+
 # ======================= АРТҚЫ HC-SR04 =======================
 rear_d = REAR_RMAX
+enc_prev = [0, 0]
+drive_t = 0.0
 rear_ok = False
 try:
     rear_trig = Pin(REAR_TRIG, Pin.OUT, value=0)
@@ -432,7 +477,7 @@ async def rear_loop():
 # ======================= ОДОМЕТРИЯ =======================
 async def odom_loop():
     """50 Гц: θ — гироскоптан (робот тұрғанда нөлі түзетіледі), жол — PWM моделінен."""
-    global X, Y, TH, gz_now, gyro_ok, gz_bias, act_turned
+    global X, Y, TH, gz_now, gyro_ok, gz_bias, act_turned, enc_prev, enc_ok, drive_t
     last = time.ticks_us()
     last_try = time.ticks_ms()
     while True:
@@ -476,17 +521,30 @@ async def odom_loop():
         TH += gz_now * dt
         act_turned += abs(gz_now) * dt
         TH = (TH + math.pi) % (2 * math.pi) - math.pi
-        # жүрілген жол: моторлар шын беретін жылдамдық (PWM шегіне жеткенде VFULL-дан аспайды)
-        _, vl = to_pwm(v_now - w_now * B_EFF / 2)
-        _, vr = to_pwm(v_now + w_now * B_EFF / 2)
-        vv = (vl + vr) / 2
-        X += vv * math.cos(TH) * dt
-        Y += vv * math.sin(TH) * dt
+        # жүрілген жол: энкодер жұмыс істесе — энкодерден, әйтпесе PWM моделінен
+        el, er = enc[0], enc[1]
+        dl, dr = el - enc_prev[0], er - enc_prev[1]
+        enc_prev = [el, er]
+        driving = abs(pl_now) > DEAD * 100 + 5 or abs(pr_now) > DEAD * 100 + 5
+        if driving:
+            drive_t += dt
+            if drive_t > 0.8:
+                enc_ok = time.ticks_diff(time.ticks_ms(), enc_last_pulse) < 800
+        else:
+            drive_t = 0.0
+        if enc_ok:
+            ds = (dl + dr) / 2 * math.pi * WHEEL_D / ENC_N
+        else:
+            _, vl = to_pwm(v_now - w_now * B_EFF / 2)
+            _, vr = to_pwm(v_now + w_now * B_EFF / 2)
+            ds = (vl + vr) / 2 * dt
+        X += ds * math.cos(TH)
+        Y += ds * math.sin(TH)
 
 
 # ======================= КОМАНДАЛАР =======================
 def handle_cmd(line):
-    global mode, manual_k, cmd_v, cmd_w, last_cmd, speed, action, X, Y, TH, act_t0, act_turned, scan_req
+    global mode, manual_k, cmd_v, cmd_w, last_cmd, speed, action, X, Y, TH, act_t0, act_turned, scan_req, scan_par
     try:
         d = json.loads(line)
     except Exception:
@@ -512,6 +570,10 @@ def handle_cmd(line):
         if k in ("SPIN", "EIGHT", "SCAN", "GYRO"):
             mode, action, act_t0, act_turned = "act", k, now, 0.0
             if k == "SCAN":
+                a0 = int(clamp(int(d.get("a0", -90)), -90, 90))
+                a1 = int(clamp(int(d.get("a1", 90)), a0, 90))
+                scan_par = (a0, a1, int(clamp(int(d.get("s", 10)), 2, 45)))
+                scan_done[0] = False
                 scan_req = True
             if k == "GYRO":
                 gyro_req[0] = True                  # odom_loop ішінде орындалады (робот тоқтағанда)
@@ -609,7 +671,7 @@ def take_rs():
 
 def make_telemetry():
     return json.dumps({"x": round(X, 3), "y": round(Y, 3), "th": round(TH, 3), "v": round(v_now, 3), "w": round(w_now, 3),
-                       "rs": take_rs(), "ra": ra_now, "us": [round(us[0], 3)], "pl": round(pl_now), "pr": round(pr_now), "rb": round(rear_d, 3),
+                       "rs": take_rs(), "ra": ra_now, "us": [round(us[0], 3)], "pl": round(pl_now), "pr": round(pr_now), "rb": round(rear_d, 3), "el": enc[0], "er": enc[1], "enc": int(enc_ok),
                        "gz": round(gz_now, 3), "mode": mode, "imu": int(gyro_ok), "tof": int(tof_ok), "fw": FW_VERSION})
 
 

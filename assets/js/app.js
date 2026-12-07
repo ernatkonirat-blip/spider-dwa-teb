@@ -73,12 +73,12 @@
   // ===================== Симуляция =====================
   let sid = 1, mode = "sensor", sim = null, playing = true, speed = 4, acc = 0, last = 0, tool = "view";
   const custom = { 1: { obstacles: [] }, 2: { obstacles: [] }, 3: { obstacles: [] } };
-  const layers = { cones: true, pts: true, fan: true, band: true, path: true, trail: true, dynpath: true };
+  const layers = { cones: true, pts: true, fan: true, band: true, path: true, trail: true, dynpath: true, zones: true };
   const show = { DWA: true, TEB: true };
   const scene = new R.Scene($("cv"));
 
   const tabs = $("scenTabs");
-  for (const k of [1, 2, 3]) {
+  for (const k of [1, 2, 3, 4]) {
     const b = document.createElement("button"); b.textContent = V.SCENARIOS[k].short; b.title = V.SCENARIOS[k].title;
     b.onclick = () => { sid = k; restart(); }; tabs.appendChild(b);
   }
@@ -115,7 +115,7 @@
     else if (tool === "start") { const th = sim.world.start[2]; custom[sid].start = [x, y, th]; restart(); }
   });
 
-  const chipDefs = [["DWA", "DWA роботы", "i-rover"], ["TEB", "TEB роботы", "i-rover"], ["cones", "Сенсор конустары", "i-radar"],
+  const chipDefs = [["DWA", "DWA роботы", "i-rover"], ["TEB", "TEB роботы", "i-rover"], ["zones", "Аймақтар және күй", "i-target"], ["cones", "Сенсор конустары", "i-radar"],
     ["pts", "Сенсор нүктелері", "i-dots"], ["fan", "DWA кандидаттары", "i-fan"], ["band", "TEB таспасы", "i-band"],
     ["path", "Глобалды маршрут", "i-route"], ["trail", "Жүрген ізі", "i-trail"], ["dynpath", "Нысандар жолы", "i-route"]];
   for (const [key, label, icon] of chipDefs) {
@@ -137,6 +137,10 @@
         <div class="bars">
           <div class="bar"><span>Сол дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0%</b></div>
           <div class="bar"><span>Оң дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0%</b></div>
+          <div class="navline"><span>Навигация күйі</span><b id="${a}-nv">—</b></div>
+          <div class="navline"><span>Алдыңғы кедергі (дәліз)</span><b id="${a}-df">—</b></div>
+          <div class="navline"><span>Кедергі өлшемі</span><b id="${a}-sz">—</b></div>
+          <div class="navmsg" id="${a}-ev"></div>
           <div class="bar"><span>Радар бұрышы</span><div class="track mid"><div class="fill" id="${a}-ra"></div></div><b id="${a}-rA">0°</b></div>
           <div class="bar"><span>VL53L0X</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
           <div class="vw" id="${a}-vw"></div>
@@ -187,7 +191,8 @@
     for (const b of sim.bots) if (show[b.alg]) {
       if (layers.trail) scene.trail(b.trail.concat([[b.x, b.y]]), b.alg);
       if (!b.done && layers.cones) scene.cones(b, b.us, cfg.US, b.alg);
-      if (layers.pts) scene.points(b.per.pts, w.t, cfg.US.memory, b.alg);
+      if (layers.pts) scene.points(b.per.pts.concat(b.per.perm.map(p => ({ x: p.x, y: p.y, t: w.t }))), w.t, cfg.US.memory, b.alg);
+      if (!b.done && layers.zones) scene.nav(b, b.alg, cfg.ROBOT);
       if (!b.done && b.alg === "DWA" && layers.fan) scene.fan(b, b.viz);
       if (!b.done && b.alg === "TEB" && layers.band) scene.band(b.viz);
     }
@@ -209,6 +214,13 @@
       if (b.done) { st.className = "pill " + (b.ok ? "ok" : "bad"); st.textContent = b.ok ? "Мақсатқа жетті" : (m.eg < 0.09 ? "Жетті, соқтығысу болды" : "Уақыт бітті"); }
       else if (b.clear < 0) { st.className = "pill col"; st.textContent = "Соқтығысу"; }
       else { st.className = "pill run"; st.textContent = sim.tick ? "Жүруде" : "Дайын"; }
+      if (b.nav) {
+        const n = b.nav, last = n.events[n.events.length - 1], obj = n.objs.filter(o => o.n >= 10).sort((p, q) => q.t - p.t)[0];
+        $(a + "-nv").textContent = n.name + (n.escapes ? ` · шығу ${n.escapes}` : "");
+        $(a + "-df").textContent = n.dF < 9 ? (n.dF * 100).toFixed(0) + " см" : "бос";
+        $(a + "-sz").textContent = obj ? (obj.depthSeen ? `${(obj.major * 100).toFixed(0)} × ${(obj.minor * 100).toFixed(0)} см` : `ені ${(obj.major * 100).toFixed(0)} см`) : "—";
+        $(a + "-ev").textContent = last ? `${last[0].toFixed(1)} с · ${last[1]}: ${last[2]}` : "";
+      }
       const sm = 100;
       for (const [side, val] of [["l", b.sl || 0], ["r", b.sr || 0]]) {
         const el = $(a + "-b" + side), u = V.clamp(val / sm, -1, 1);
@@ -249,7 +261,7 @@
   $("bRun").onclick = () => {
     if (worker) { worker.terminate(); worker = null; setRunBtn(false); $("progTxt").textContent = "Тоқтатылды."; return; }
     const modes = [...document.querySelectorAll("#expMode button.on")].map(b => b.dataset.m);
-    try { worker = new Worker("assets/js/worker.js?v=14.4"); }
+    try { worker = new Worker("assets/js/worker.js?v=15.0"); }
     catch (e) { $("progTxt").textContent = "Web Worker іске қосылмады. Сайтты GitHub Pages арқылы (http/https) ашыңыз."; return; }
     setRunBtn(true); $("prog").style.width = "0%";
     const t0 = performance.now();
@@ -287,12 +299,12 @@
   }
   function drawExp() {
     const res = expRes.res, m = expShowMode;
-    const lower = { L: 1, Tm: 1, tp: 1, Nc: 1, eg: 1, etr: 1, smooth: 1 }, higher = { dmin: 1, Rs: 1, eta: 1 };
-    let h = "<thead><tr><th>Көрсеткіш</th>" + [1, 2, 3].map(s => `<th class="dwa">S${s} · DWA</th><th class="teb">S${s} · TEB</th>`).join("") + "</tr></thead><tbody>";
-    const fmt = (k, v) => k === "Nc" ? v.toFixed(1) : (k === "Rs" || k === "eta") ? v.toFixed(0) : Math.abs(v) < 10 ? v.toFixed(3) : v.toFixed(1);
+    const lower = { L: 1, Tm: 1, tp: 1, Nc: 1, eg: 1, etr: 1, smooth: 1, esc: 1, esz: 1 }, higher = { dmin: 1, Rs: 1, eta: 1 };
+    let h = "<thead><tr><th>Көрсеткіш</th>" + [1, 2, 3, 4].map(s => `<th class="dwa">S${s} · DWA</th><th class="teb">S${s} · TEB</th>`).join("") + "</tr></thead><tbody>";
+    const fmt = (k, v) => (k === "Nc" || k === "esc" || k === "esz") ? v.toFixed(1) : (k === "Rs" || k === "eta") ? v.toFixed(0) : Math.abs(v) < 10 ? v.toFixed(3) : v.toFixed(1);
     for (const [k, name] of V.KEYS) {
       h += `<tr><td>${name}</td>`;
-      for (const s of [1, 2, 3]) {
+      for (const s of [1, 2, 3, 4]) {
         const r = res[m + "|" + s], d = r.mean.DWA[k], t = r.mean.TEB[k];
         let bd = false, bt = false;
         if (Math.abs(d - t) > 1e-9) { if (lower[k]) { bd = d < t; bt = t < d; } if (higher[k]) { bd = d > t; bt = t > d; } }
@@ -304,9 +316,9 @@
     const bars = $("bars"); bars.innerHTML = "";
     for (const [k, name] of V.KEYS.filter(x => ["L", "Tm", "tp", "dmin", "Nc", "Rs", "etr", "smooth"].includes(x[0]))) {
       const f = document.createElement("figure"); const c = document.createElement("canvas"); f.appendChild(c); bars.appendChild(f);
-      c._draw = () => R.barChart(c, name, ["S1", "S2", "S3"],
-        { DWA: [1, 2, 3].map(s => res[m + "|" + s].mean.DWA[k]), TEB: [1, 2, 3].map(s => res[m + "|" + s].mean.TEB[k]) },
-        { DWA: [1, 2, 3].map(s => res[m + "|" + s].std.DWA[k]), TEB: [1, 2, 3].map(s => res[m + "|" + s].std.TEB[k]) });
+      c._draw = () => R.barChart(c, name, ["S1", "S2", "S3", "S4"],
+        { DWA: [1, 2, 3, 4].map(s => res[m + "|" + s].mean.DWA[k]), TEB: [1, 2, 3, 4].map(s => res[m + "|" + s].mean.TEB[k]) },
+        { DWA: [1, 2, 3, 4].map(s => res[m + "|" + s].std.DWA[k]), TEB: [1, 2, 3, 4].map(s => res[m + "|" + s].std.TEB[k]) });
     }
     resizeBars();
   }
@@ -314,7 +326,7 @@
   $("bCsv").onclick = () => {
     if (!expRes) return;
     const rows = [["Режим", "Сценарий", "Алгоритм"].concat(V.KEYS.flatMap(([, n]) => [n, n + " σ"]))];
-    for (const m of expRes.modes) for (const s of [1, 2, 3]) for (const a of ALGS) {
+    for (const m of expRes.modes) for (const s of [1, 2, 3, 4]) for (const a of ALGS) {
       const r = expRes.res[m + "|" + s];
       rows.push([m === "sensor" ? "Радар VL53L0X" : "Идеал", V.SCENARIOS[s].title, a].concat(V.KEYS.flatMap(([k]) => [r.mean[a][k], r.std[a][k]].map(v => v.toFixed(4).replace(".", ",")))));
     }

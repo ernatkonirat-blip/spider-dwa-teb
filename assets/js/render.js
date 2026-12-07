@@ -97,6 +97,49 @@
       const g = this.g; g.strokeStyle = COL[alg]; g.lineWidth = 2.6; g.lineJoin = "round";
       g.beginPath(); T.forEach((p, i) => i ? g.lineTo(this.X(p[0]), this.Y(p[1])) : g.moveTo(this.X(p[0]), this.Y(p[1]))); g.stroke();
     }
+    // Үш аймақты навигация: дәліздегі Z1/Z2/Z3, күй белгісі, аралық мақсаттар A/B, кедергі өлшемдері, қозғалмалы кедергілер
+    nav(rb, alg, RB) {
+      const n = rb.nav; if (!n) return;
+      const g = this.g, S = this.S, c = Math.cos(rb.th), s = Math.sin(rb.th), f = RB.len / 2, hw = RB.wid / 2 + 0.03;
+      const P = (fx, fy) => [this.X(rb.x + c * fx - s * fy), this.Y(rb.y + s * fx + c * fy)];
+      const zc = ["rgba(34,197,94,.10)", "rgba(245,158,11,.16)", "rgba(239,68,68,.20)"], zs = ["rgba(34,197,94,.55)", "rgba(245,158,11,.6)", "rgba(239,68,68,.7)"];
+      for (let i = 2; i >= 0; i--) {
+        const L = n.zones[i];
+        const q = [P(f, hw), P(f + L, hw), P(f + L, -hw), P(f, -hw)];
+        g.beginPath(); g.moveTo(...q[0]); for (const p of q.slice(1)) g.lineTo(...p); g.closePath();
+        g.fillStyle = zc[2 - i]; g.fill(); g.strokeStyle = zs[2 - i]; g.lineWidth = 1; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
+      }
+      if (n.dF < 9) { const [x1, y1] = P(f + n.dF, -hw - 0.02), [x2, y2] = P(f + n.dF, hw + 0.02); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = "#ef4444"; g.lineWidth = 2; g.stroke(); }
+      for (const [pt, lab] of [[n.A, "A"], [n.Bp, "B"]]) if (pt && n.st === "AVOID") {
+        const x = this.X(pt[0]), y = this.Y(pt[1]);
+        g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 7, y); g.lineTo(x, y + 7); g.lineTo(x - 7, y); g.closePath();
+        g.fillStyle = "#a855f7"; g.fill();
+        g.fillStyle = "#e9d5ff"; g.font = "700 11px Segoe UI, sans-serif"; g.textAlign = "left"; g.fillText(lab, x + 9, y + 4);
+      }
+      for (const o of n.objs) {
+        if (o.n < 10) continue;
+        const ux = Math.cos(o.a), uy = Math.sin(o.a), q = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]) =>
+          [this.X(o.x + ux * a * o.L / 2 - uy * b * o.W / 2), this.Y(o.y + uy * a * o.L / 2 + ux * b * o.W / 2)]);
+        g.beginPath(); g.moveTo(...q[0]); for (const p of q.slice(1)) g.lineTo(...p); g.closePath();
+        g.strokeStyle = "#c084fc"; g.lineWidth = 1.5; g.setLineDash([5, 3]); g.stroke(); g.setLineDash([]);
+        const txt = o.depthSeen ? `${(o.major * 100).toFixed(0)}×${(o.minor * 100).toFixed(0)} см` : `ені ${(o.major * 100).toFixed(0)} см`;
+        g.font = "600 11px Segoe UI, sans-serif"; g.textAlign = "center";
+        const tx = this.X(o.x), ty = this.Y(o.y) - Math.max(o.L, o.W) * S / 2 - 8, tw = g.measureText(txt).width + 8;
+        g.fillStyle = "rgba(20,14,40,.85)"; g.fillRect(tx - tw / 2, ty - 11, tw, 15);
+        g.fillStyle = "#e9d5ff"; g.fillText(txt, tx, ty);
+      }
+      for (const k of n.tracks) if (k.dyn) {
+        const x = this.X(k.x), y = this.Y(k.y);
+        g.beginPath(); g.arc(x, y, Math.max(4, k.r * S), 0, 2 * Math.PI); g.strokeStyle = "#f43f5e"; g.lineWidth = 1.5; g.stroke();
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + k.vx * 2 * S, y - k.vy * 2 * S); g.strokeStyle = "#f43f5e"; g.lineWidth = 2; g.stroke();
+      }
+      const lab = n.name + (n.st === "AVOID" && n.side ? (n.side > 0 ? " · сол" : " · оң") : "");
+      g.font = "700 11px Segoe UI, sans-serif"; g.textAlign = "center";
+      const bx = this.X(rb.x), by = this.Y(rb.y) - RB.R * S - 12, bw = g.measureText(lab).width + 12;
+      const bc = { FREE: "#16a34a", OBS: "#22c55e", AVOID: "#d97706", YIELD: "#e11d48", SCAN: "#dc2626", BACK: "#b91c1c", NOPATH: "#6b7280" }[n.st] || "#334155";
+      roundRect(g, bx - bw / 2, by - 12, bw, 17, 8); g.fillStyle = bc; g.fill();
+      g.fillStyle = "#fff"; g.fillText(lab, bx, by + 1);
+    }
     points(pts, t, memory, alg) {
       const g = this.g;
       for (const p of pts) {

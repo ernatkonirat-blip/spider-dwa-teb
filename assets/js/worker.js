@@ -1,9 +1,9 @@
 /* Тәжірибелер сериясын фондық ағында орындау (бет қатып қалмауы үшін). */
-importScripts("engine.js?v=14.4");
+importScripts("engine.js?v=15.0");
 self.onmessage = e => {
   const { cfg, runs, modes } = e.data, V = self.V14;
   const jobs = [];
-  for (const mode of modes) for (const s of [1, 2, 3]) for (let r = 0; r < runs; r++) jobs.push([mode, s, 1000 * s + r]);
+  for (const mode of modes) for (const s of [1, 2, 3, 4]) for (let r = 0; r < runs; r++) jobs.push([mode, s, 1000 * s + r]);
   const acc = {};
   jobs.forEach(([mode, s, seed], i) => {
     const sim = new V.Sim(s, cfg, { mode, jitter: true, seed }).runToEnd();

@@ -18,6 +18,7 @@ SERVO = 23                      # радар сервосы SG90 (сары сы�
 SDA, SCL = 21, 22               # I2C: VL53L0X (0x29) + MPU-6050 (0x68)
 L_INV, R_INV = False, False     # бір жақ кері айналса — True қой (немесе мотор сымдарын ауыстыр)
 TEST_SPEED = 0.6                # мотор тестінің жылдамдығы (0..1)
+ENC_L, ENC_R = 34, 35           # LM393 энкодерлері (сол, оң). VCC 3.3V
 
 res = {}
 
@@ -97,6 +98,21 @@ for i in range(5, 0, -1):
     print(" ", i)
     time.sleep(1)
 
+cnt = [0, 0]
+
+
+def _h(i):
+    def f(p):
+        cnt[i] += 1
+    return f
+
+
+try:
+    Pin(ENC_L, Pin.IN).irq(trigger=Pin.IRQ_RISING, handler=_h(0))
+    Pin(ENC_R, Pin.IN).irq(trigger=Pin.IRQ_RISING, handler=_h(1))
+except Exception as e:
+    print("Энкодер қатесі:", e)
+
 pa, pb = PWM(Pin(ENA), freq=1000), PWM(Pin(ENB), freq=1000)
 i1, i2, i3, i4 = Pin(IN1, Pin.OUT), Pin(IN2, Pin.OUT), Pin(IN3, Pin.OUT), Pin(IN4, Pin.OUT)
 
@@ -124,11 +140,14 @@ steps = [
 ]
 try:
     for name, ul, ur in steps:
-        print("->", name, "(2 с)")
+        cnt[0] = cnt[1] = 0
         drive(ul, ur)
         time.sleep(2)
         drive(0, 0)
+        print("-> %-45s энкодер: сол %3d, оң %3d импульс" % (name + " (2 с)", cnt[0], cnt[1]))
         time.sleep_ms(700)
+    print("Энкодер: айналып тұрған жақта импульс > 0 болуы керек, тұрған жақта ~0.")
+    print("        Екі жақ та 0 болса — LM393 сымдарын (D0 -> GPIO 34 / 35, VCC 3.3V, GND) тексер.")
     print("\nБаяу жүру шегі: жылдамдықты біртіндеп көтеремін. Дөңгелек қай сәтте қозғала бастағанын байқа.")
     for k in range(2, 11):
         u = k / 10
