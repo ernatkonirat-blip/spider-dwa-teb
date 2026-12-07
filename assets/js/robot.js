@@ -113,6 +113,7 @@
       if (o.c === "vw") this.cmd = { v: o.v, w: o.w };
       else if (o.c === "m") this.cmd = { F: { v: RB.vmax * f, w: 0 }, B: { v: RB.vmin, w: 0 }, L: { v: 0, w: RB.wmax * f }, R: { v: 0, w: -RB.wmax * f }, S: { v: 0, w: 0 } }[o.k] || { v: 0, w: 0 };
       else if (o.c === "spd") this.spd = o.v;
+      else if (o.c === "act" && o.k === "SCAN") { this.cmd = { v: 0, w: 0 }; this.scanSeq = []; for (let a = -90; a <= 90; a += 10) this.scanSeq.push(a * Math.PI / 180); }
       else if (o.c === "stop") this.cmd = { v: 0, w: 0 };
       else if (o.c === "pose") Object.assign(this.s, { x: o.x, y: o.y, th: o.th });
       else if (o.c === "usr") this.cfg.US.rmax = o.r;
@@ -132,11 +133,12 @@
       const [pl, pr] = V.wheels(s.v, s.w, RB), R = this.cfg.US.radar, c = Math.cos(s.th), sn = Math.sin(s.th), rs = [];
       let deg = 0;
       for (let q = 0; q < (R.per_tick || 1); q++) {                 // VL53L0X: 100 мс ішінде 2 өлшем
-        const ma = this.seq[this.k++ % this.seq.length];
+        const ma = this.scanSeq && this.scanSeq.length ? this.scanSeq.shift() : this.seq[this.k++ % this.seq.length];
         const r = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * R.x - sn * R.y, s.y + sn * R.x + c * R.y, s.th + ma) + (Math.random() - 0.5) * 0.02);
         deg = Math.round(ma * 180 / Math.PI); rs.push([deg, +r.toFixed(3)]);
       }
-      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, rs, ra: deg, pl: Math.round(pl), pr: Math.round(pr), imu: 1, fw: "демо" }));
+      const rb = Math.min(0.8, this.per.raycast(s.x - c * 0.13, s.y - sn * 0.13, s.th + Math.PI));
+      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, rs, ra: deg, rb: +rb.toFixed(3), pl: Math.round(pl), pr: Math.round(pr), imu: 1, fw: "демо" }));
     }
     disconnect() { clearInterval(this.timer); this.onState("off", "Қосылмаған"); }
   }
@@ -147,7 +149,7 @@
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
   const CAL_KEY = "rover14_cal_v1";
   const CAL_DEF = { rmax: 1.2, use: 0.9, rmin: 0.04, span: 60, rstep: 15, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.25, wmax: 2.0, R: 0.14, goal: 0.10,
-                    vfull: 0.5, dead: 0.35, bal: 0, turn: 1.0, yaw: 1, linv: false, rinv: true };
+                    vfull: 0.5, dead: 0.35, tmin: 0.6, bal: 0, turn: 1.0, yaw: 1, linv: false, rinv: true };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
   const CAL_UI = [
@@ -170,6 +172,7 @@
       ["rinv", "Оң жақ моторлардың бағытын кері ету", "bool"],
       ["vfull", "PWM 100% кездегі жылдамдық", 0.2, 1.2, 0.01, v => (v * 100).toFixed(0) + " см/с"],
       ["dead", "Моторлар қозғала бастайтын PWM", 0, 0.7, 0.01, v => (v * 100).toFixed(0) + "%"],
+      ["tmin", "Орнында бұрылудың ең аз PWM-і", 0.3, 1, 0.01, v => (v * 100).toFixed(0) + "%"],
       ["bal", "Сол / оң теңгерім (түзу жүру)", -0.2, 0.2, 0.01, v => (v > 0 ? "оң +" : v < 0 ? "сол +" : "") + (Math.abs(v) * 100).toFixed(0) + "%"],
       ["turn", "Бұрылу коэффициенті (гироскопсыз)", 0.5, 3, 0.05, v => v.toFixed(2)],
       ["yaw", "Гироскоп бағытын кері ету (YAW −1)", "bool"]]],
@@ -182,7 +185,7 @@
   }
   function calToRobot() {
     return { rmax: cal.rmax, rmin: cal.rmin, span: cal.span, rstep: cal.rstep, trim: cal.trim, rsign: cal.rsign, vmax: cal.vmax, wmax: cal.wmax,
-             vfull: cal.vfull, dead: cal.dead, bal: cal.bal, turn: cal.turn, yaw: cal.yaw, linv: cal.linv ? 1 : 0, rinv: cal.rinv ? 1 : 0 };
+             vfull: cal.vfull, dead: cal.dead, tmin: cal.tmin, bal: cal.bal, turn: cal.turn, yaw: cal.yaw, linv: cal.linv ? 1 : 0, rinv: cal.rinv ? 1 : 0 };
   }
   let calTimer = null;
   function calChanged() {
@@ -286,6 +289,11 @@
       bot.per.integrate(bot.x + c * RD.x - s * RD.y, bot.y + s * RD.x + c * RD.y, bot.th + ma, r, world.t);
     }
     if (typeof d.ra === "number") bot.radarAng = d.ra * Math.PI / 180;
+    // Артқы HC-SR04: робот артқа жүргенде көреді (сайттағы картаға артқы нүкте болып түседі)
+    if (typeof d.rb === "number") {
+      bot.rear = d.rb;
+      if (d.rb > 0.03 && d.rb < 0.8) bot.per.integrate(bot.x - c * 0.13, bot.y - s * 0.13, bot.th + Math.PI, d.rb, world.t);
+    }
     if (bot.trail.length === 0 || Math.hypot(bot.x - bot.trail[bot.trail.length - 1][0], bot.y - bot.trail[bot.trail.length - 1][1]) > 0.01) bot.trail.push([bot.x, bot.y]);
     if (bot.trail.length > 3000) bot.trail.shift();
     if (auto) brain();
@@ -293,6 +301,72 @@
   }
 
   // Сайттағы «ми»: әр телеметрия келгенде DWA немесе TEB арқылы (v, ω) есептеп, роботқа жібереміз
+  // ===== Кедергіден шығу (нақты робот үшін): DWA/TEB жергілікті минимумға тұрып қалса =====
+  // 1) тоқтап, радармен 180° толық сканерлеу; 2) ең бос және мақсатқа жақын бағытты таңдау;
+  // 3) гироскоппен сол бағытқа орнында бұрылу; 4) 25–40 см түзу жүру; 5) A* маршрутын қайта құрып, DWA/TEB-ке оралу.
+  let esc = null, prog = { t: 0, d: 9 }, frontT = 0, escCount = 0;
+  function freeLen(ang) {
+    const R = cfg.ROBOT.R; let L = 0;
+    for (let q = 0.05; q <= 1.0001; q += 0.05) {
+      if (bot.per.sdf(bot.x + Math.cos(ang) * q, bot.y + Math.sin(ang) * q, world.t) - R < 0.03) break;
+      L = q;
+    }
+    return L;
+  }
+  function bestHeading() {
+    const gA = Math.atan2(world.goal[1] - bot.y, world.goal[0] - bot.x);
+    const rearSeen = typeof bot.rear === "number";
+    let best = null;
+    for (let a = -180; a < 180; a += 10) {
+      const ang = V.wrap(bot.th + a * Math.PI / 180), L = freeLen(ang);
+      if (L < 0.35) continue;
+      const behind = Math.abs(a) > 100 ? (rearSeen ? 0.15 : 0.6) : 0;  // артты радар көрмейді
+      const sc = Math.min(L, 1) + 0.45 * Math.cos(V.wrap(ang - gA)) - behind - 0.002 * Math.abs(a);
+      if (!best || sc > best.s) best = { s: sc, ang, L, a };
+    }
+    return best;
+  }
+  function escStart(why) {
+    escCount++;
+    if (escCount > 5) { link && link.send({ c: "stop" }); setAuto(false); log("Жол табылмады: 5 рет шығуға тырыстым. Кедергіні жылжытып, қайта бастаңыз"); return; }
+    esc = { st: "scan", t0: bot.T };
+    link && link.send({ c: "act", k: "SCAN" });
+    log(`Кедергіден шығу (${why}): радар 180° сканерлейді`);
+  }
+  function escStep() {
+    const el = bot.T - esc.t0;
+    if (esc.st === "scan") {
+      if (el < 3.2) return true;
+      const b = bestHeading();
+      if (!b) { esc = { st: "back", t0: bot.T }; log("Бос бағыт жоқ: артқа шегінемін"); return true; }
+      esc = { st: "turn", t0: bot.T, ang: b.ang, L: b.L };
+      log(`Бос бағыт: ${b.a > 0 ? "солға " : b.a < 0 ? "оңға " : "алға "}${Math.abs(b.a)}°, бос жол ${(b.L * 100).toFixed(0)} см`);
+      return true;
+    }
+    if (esc.st === "back") {
+      const blocked = typeof bot.rear === "number" && bot.rear < 0.18;
+      if (el > 1.5 || blocked) { esc = { st: "scan", t0: bot.T }; link && link.send({ c: "act", k: "SCAN" }); return true; }
+      link && link.send({ c: "vw", v: -0.08, w: 0 }); return true;
+    }
+    if (esc.st === "turn") {
+      const e = V.wrap(esc.ang - bot.th);
+      if (Math.abs(e) < 0.15 || el > 6) { esc = { st: "go", t0: bot.T, x0: bot.x, y0: bot.y, ang: esc.ang, L: esc.L }; return true; }
+      const w = Math.sign(e) * V.clamp(Math.abs(2 * e), 0.7, 1.4);
+      link && link.send({ c: "vw", v: 0, w: +w.toFixed(3) }); return true;
+    }
+    if (esc.st === "go") {
+      const gone = Math.hypot(bot.x - esc.x0, bot.y - esc.y0), need = V.clamp(esc.L - 0.15, 0.2, 0.4);
+      const front = bot.us[0] < 0.2 && Math.abs(bot.radarAng || 0) < 0.35;
+      if (gone >= need || front || el > 5) {
+        esc = null; bot.lastReplan = -9; bot.band = null; replanGlobal(); prog = { t: bot.T, d: Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y), x: bot.x, y: bot.y };
+        log("Шықтым: маршрут қайта құрылды, " + alg + " жалғастырады"); return false;
+      }
+      const w = V.clamp(1.5 * V.wrap(esc.ang - bot.th), -0.8, 0.8);
+      link && link.send({ c: "vw", v: 0.12, w: +w.toFixed(3) }); return true;
+    }
+    esc = null; return false;
+  }
+
   let goalBest = 9;
   function brain() {
     const dg = Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y);
@@ -300,6 +374,16 @@
       link && link.send({ c: "stop" }); setAuto(false); log(`Мақсатқа жетті (${(dg * 100).toFixed(0)} см)`); return;
     }
     goalBest = Math.min(goalBest, dg);
+    if (esc && escStep()) return;
+    // тұрып қалуды тану: 4 с ішінде мақсатқа 8 см-ге де жақындамаса, не алды 1,5 с бойы жабық болса
+    if (bot.T - prog.t > 4) {
+      const moved = Math.hypot(bot.x - (prog.x ?? bot.x), bot.y - (prog.y ?? bot.y));
+      const stuck = prog.d - dg < 0.08 && moved < 0.2;
+      prog = { t: bot.T, d: dg, x: bot.x, y: bot.y };
+      if (stuck) { escStart("ілгері жылжымай тұр"); return; }
+    }
+    if (bot.us[0] < 0.17 && Math.abs(bot.radarAng || 0) < 0.35) { if (!frontT) frontT = bot.T; else if (bot.T - frontT > 1.5) { frontT = 0; escStart("алды жабық"); return; } }
+    else if (bot.us[0] > 0.25) frontT = 0;
     if (goalBest < 0.25 && dg > goalBest + 0.06) {                 // мақсаттың жанынан өтіп, алыстай бастады
       link && link.send({ c: "stop" }); setAuto(false); log(`Мақсатқа жетті: жанынан ${(goalBest * 100).toFixed(0)} см қашықтықта өтті`); return;
     }
@@ -319,6 +403,7 @@
 
   function setAuto(on) {
     auto = on;
+    if (!on) esc = null;
     $("bAuto").innerHTML = on ? '<svg class="i"><use href="#i-pause"/></svg><span>Тоқтату</span>' : '<svg class="i"><use href="#i-play"/></svg><span>Бастау</span>';
     if (!on && link) link.send({ c: "vw", v: 0, w: 0 });
   }
@@ -350,6 +435,7 @@
     const ra = bot.radarAng || 0;
     $("tele").innerHTML =
       bar("Радар бұрышы", ra, cfg.US.radar.span, (ra * 180 / Math.PI).toFixed(0) + "°", "#0e7490", true) + bar("VL53L0X", us[0], rmax, ust(us[0]), col(us[0])) +
+      (typeof bot.rear === "number" ? bar("Артқы HC-SR04", bot.rear, 0.8, bot.rear >= 0.8 ? "эхо жоқ" : (bot.rear * 100).toFixed(0) + " см", bot.rear < 0.18 ? "#ef4444" : "#22c55e") : "") +
       bar("Сол моторлар", bot.sl || 0, 100, (bot.sl || 0).toFixed(0) + "% PWM", R.COL[alg], true) +
       bar("Оң моторлар", bot.sr || 0, 100, (bot.sr || 0).toFixed(0) + "% PWM", R.COL[alg], true) +
       `<div class="kv"><span>Орны (x, y)</span><b>${bot.x.toFixed(2)}, ${bot.y.toFixed(2)} м</b><span>Бағыты θ</span><b>${(bot.th * 180 / Math.PI).toFixed(0)}°</b>
@@ -446,6 +532,7 @@
     world.goal = [V.clamp(+$("gx").value, 0.1, room[0] - 0.1), V.clamp(+$("gy").value, 0.1, room[1] - 0.1)];
     world.start = [bot.x, bot.y, bot.th];
     bot.done = false; bot.lastReplan = -9; bot.progT = bot.T; bot.progIdx = 0; goalBest = 9;
+    esc = null; escCount = 0; frontT = 0; prog = { t: bot.T, d: Math.hypot(world.goal[0] - bot.x, world.goal[1] - bot.y), x: bot.x, y: bot.y };
     replanGlobal(); setAuto(true); log(`Автономды режим: ${alg}, мақсат (${world.goal[0].toFixed(2)}, ${world.goal[1].toFixed(2)})`);
   };
   $("bStopAll").onclick = () => { setAuto(false); link && link.send({ c: "stop" }); log("STOP"); };

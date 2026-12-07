@@ -1,4 +1,4 @@
-# main.py v14.3 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
+# main.py v14.4 — Rover14: СӨЖ №3, 14-нұсқа (DWA және TEB), 4 дөңгелекті робот
 #
 # Жабдық: ESP32 (кеңейту платасы), L298N + 4 × DC мотор (сол жақ жұбы / оң жақ жұбы параллель),
 #         алдыңғы SG90 үстінде VL53L0X лазер датчигі (радар), MPU-6050 гироскоп, 2 × 18650.
@@ -43,6 +43,7 @@ VFULL = 0.5              # PWM 100% кездегі дөңгелек жылдам
 DEAD = 0.35              # моторлар қозғала бастайтын PWM үлесі       <- калибровкадан
 BAL = 0.0                # сол/оң теңгерім: + оң жақты күшейтеді
 TURN_K = 1.0             # бұрылу коэффициенті (skid-steer сырғанауы)
+TMIN = 0.6               # орнында бұрылғанда әр жақтың ең аз PWM-і (4 дөңгелек сырғанап бұрылуы үшін күш керек)
 SPEED_F = {1: 0.4, 2: 0.7, 3: 1.0}
 
 # --- Радар: SG90 + VL53L0X ---
@@ -55,6 +56,11 @@ R_SETTLE = 25            # серво бұрылғаннан кейін күту
 TOF_RMAX = 1.2           # көру қашықтығы, м
 TOF_RMIN = 0.03          # одан жақынын елемеу, м
 
+# --- Артқы HC-SR04 (артқа жүргенде соқпау үшін). GPIO 21/22 — I2C, оларға ҚОСУҒА БОЛМАЙДЫ ---
+REAR_TRIG, REAR_ECHO = 18, 19    # ECHO -> кернеу бөлгіш (1 кОм / 2 кОм) арқылы
+REAR_STOP = 0.15                 # артында осыдан жақын зат болса, артқа жүрмейді, м
+REAR_RMAX = 0.8
+
 # --- I2C: VL53L0X (0x29) + MPU-6050 (0x68) ---
 I2C_SDA, I2C_SCL = 21, 22
 MPU_ADDR = 0x68
@@ -63,7 +69,7 @@ ZUPT_LIMIT = 3.0
 ZUPT_ALPHA = 0.02
 W_KP, W_KI = 0.6, 2.0    # ω гироскоп реттегіші
 FRONT_STOP = 0.12        # роботтың өз қорғанысы: алдында (±20°) осыдан жақын зат болса, алға жүрмейді, м
-FW_VERSION = "14.3"
+FW_VERSION = "14.4"
 
 
 def log(msg):
@@ -271,6 +277,8 @@ async def motion_loop():
         # өз қорғанысы: сайт кешіксе де, алдыңғы кедергіге соқпау үшін алға жүруді тоқтатамыз (бұрылуға, артқа жүруге болады)
         if tv > 0 and time.ticks_diff(now, front_block) < 400:
             tv = 0.0
+        if tv < 0 and rear_d < REAR_STOP:
+            tv = 0.0
         tv, tw = wheel_limit(tv, tw)
         v_now = clamp(tv, v_now - AV * dt, v_now + AV * dt)
         w_now = clamp(tw, w_now - AW * dt, w_now + AW * dt)
@@ -290,6 +298,11 @@ async def motion_loop():
         vr = v_now + w_ctl * TURN_K * B_EFF / 2
         ul, _ = to_pwm(vl)
         ur, _ = to_pwm(vr)
+        if abs(v_now) < 0.03 and abs(w_ctl) > 0.05:          # орнында бұрылу: әр жаққа жеткілікті күш
+            if ul:
+                ul = (1 if ul > 0 else -1) * max(abs(ul), TMIN)
+            if ur:
+                ur = (1 if ur > 0 else -1) * max(abs(ur), TMIN)
         ul *= (1 - BAL / 2)
         ur *= (1 + BAL / 2)
         motors(clamp(ul, -1, 1), clamp(ur, -1, 1))
@@ -380,6 +393,40 @@ async def radar_loop():
             print("Радар қате:", e)
             tof_ok = False
             await sleep_ms(50)
+
+
+# ======================= АРТҚЫ HC-SR04 =======================
+rear_d = REAR_RMAX
+rear_ok = False
+try:
+    rear_trig = Pin(REAR_TRIG, Pin.OUT, value=0)
+    rear_echo = Pin(REAR_ECHO, Pin.IN)
+    rear_ok = True
+except Exception:
+    pass
+
+
+async def rear_loop():
+    global rear_d
+    hist = [REAR_RMAX] * 3
+    while True:
+        await sleep_ms(110)
+        if not rear_ok:
+            continue
+        try:
+            rear_trig.value(0)
+            time.sleep_us(2)
+            rear_trig.value(1)
+            time.sleep_us(10)
+            rear_trig.value(0)
+            t = machine.time_pulse_us(rear_echo, 1, int(REAR_RMAX / 0.0001715) + 300)
+            d = REAR_RMAX if t < 0 else min(REAR_RMAX, t * 0.0001715)
+            if d < 0.02:
+                d = REAR_RMAX
+            hist = hist[1:] + [d]
+            rear_d = sorted(hist)[1]                        # 3 өлшемнің медианасы
+        except Exception:
+            pass
 
 
 # ======================= ОДОМЕТРИЯ =======================
@@ -483,12 +530,12 @@ def handle_cmd(line):
 
 def get_cfg():
     return {"rmax": TOF_RMAX, "rmin": TOF_RMIN, "span": R_SPAN, "rstep": R_STEP, "trim": R_TRIM, "rsign": R_SIGN,
-            "settle": R_SETTLE, "vmax": VMAX, "wmax": WMAX, "vfull": VFULL, "dead": DEAD, "bal": BAL,
+            "settle": R_SETTLE, "vmax": VMAX, "wmax": WMAX, "vfull": VFULL, "dead": DEAD, "tmin": TMIN, "bal": BAL,
             "turn": TURN_K, "yaw": YAW_SIGN, "linv": int(L_INV), "rinv": int(R_INV)}
 
 
 def apply_cfg(d, save=True):
-    global TOF_RMAX, TOF_RMIN, R_SPAN, R_STEP, R_TRIM, R_SIGN, R_SETTLE, VMAX, WMAX, VFULL, DEAD, BAL, TURN_K, YAW_SIGN, L_INV, R_INV
+    global TOF_RMAX, TOF_RMIN, R_SPAN, R_STEP, R_TRIM, R_SIGN, R_SETTLE, VMAX, WMAX, VFULL, DEAD, TMIN, BAL, TURN_K, YAW_SIGN, L_INV, R_INV
     try:
         if "rmax" in d:
             TOF_RMAX = clamp(float(d["rmax"]), 0.3, 2.0)
@@ -513,6 +560,8 @@ def apply_cfg(d, save=True):
             VFULL = clamp(float(d["vfull"]), 0.1, 2.0)
         if "dead" in d:
             DEAD = clamp(float(d["dead"]), 0.0, 0.8)
+        if "tmin" in d:
+            TMIN = clamp(float(d["tmin"]), 0.0, 1.0)
         if "bal" in d:
             BAL = clamp(float(d["bal"]), -0.3, 0.3)
         if "turn" in d:
@@ -560,7 +609,7 @@ def take_rs():
 
 def make_telemetry():
     return json.dumps({"x": round(X, 3), "y": round(Y, 3), "th": round(TH, 3), "v": round(v_now, 3), "w": round(w_now, 3),
-                       "rs": take_rs(), "ra": ra_now, "us": [round(us[0], 3)], "pl": round(pl_now), "pr": round(pr_now),
+                       "rs": take_rs(), "ra": ra_now, "us": [round(us[0], 3)], "pl": round(pl_now), "pr": round(pr_now), "rb": round(rear_d, 3),
                        "gz": round(gz_now, 3), "mode": mode, "imu": int(gyro_ok), "tof": int(tof_ok), "fw": FW_VERSION})
 
 
@@ -808,6 +857,7 @@ async def main():
         await asyncio.start_server(handle_http, "0.0.0.0", 80)
     asyncio.create_task(radar_loop())
     asyncio.create_task(odom_loop())
+    asyncio.create_task(rear_loop())
     asyncio.create_task(telemetry_loop())
     await motion_loop()
 
