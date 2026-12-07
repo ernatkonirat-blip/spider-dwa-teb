@@ -160,47 +160,57 @@
       if (collided) { g.beginPath(); g.arc(this.X(rb.x), this.Y(rb.y), (R + .02) * S, 0, 2 * Math.PI); g.fillStyle = "rgba(239,68,68,.25)"; g.fill(); }
       g.beginPath(); g.arc(this.X(rb.x), this.Y(rb.y), R * S, 0, 2 * Math.PI);
       g.strokeStyle = SOFT[alg] + ".6)"; g.lineWidth = 1.2; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
-      drawSpider(g, this.X(rb.x), this.Y(rb.y), rb.th, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], S, rb.radarAng || 0);
+      drawRover(g, this.X(rb.x), this.Y(rb.y), rb.th, rb.phL || 0, rb.phR || 0, COL[alg], S, rb.radarAng || 0);
     }
   }
 
-  // Паук-робот: дене (ESP32), 4 аяқ (иық + тізе SG90), кеудесінде радар: SG90 + бір HC-SR04 (ra — серво бұрышы)
-  function drawSpider(g, x, y, th, ph, sl, sr, color, k, ra) {
+  // 4 дөңгелекті робот (суреттегідей): мөлдір акрил шасси, 4 сары мотор + қара дөңгелек, артында батарея қорабы
+  // мен L298N, ортасында ESP32 шилдпен, алдында SG90 үстіндегі VL53L0X (ra — серво бұрышы), оң алдында MPU-6050.
+  // phL / phR — сол / оң дөңгелектің айналу бұрышы, color — алгоритм түсі (шассидің жиегі)
+  function drawRover(g, x, y, th, phL, phR, color, k, ra) {
     g.save(); g.translate(x, y); g.rotate(-th);
-    const legs = [[0.035, 0.03, Math.PI * 0.28, "L", 0], [0.035, -0.03, -Math.PI * 0.28, "R", 1],
-                  [-0.035, 0.03, Math.PI * 0.72, "L", 1], [-0.035, -0.03, -Math.PI * 0.72, "R", 0]];
-    for (const [hx, hy, rest, side, pair] of legs) {
-      const stride = (side === "L" ? sl : sr) * Math.PI / 180, p = ph + (pair ? Math.PI : 0);
-      const swing = stride * Math.sin(p), lift = Math.max(0, Math.cos(p));
-      const a = side === "L" ? rest - swing : rest + swing;
-      const L1 = 0.045, L2 = 0.035 * (1 - 0.35 * lift);
-      const kx = hx + Math.cos(a) * L1, ky = hy + Math.sin(a) * L1, fx = kx + Math.cos(a) * L2, fy = ky + Math.sin(a) * L2;
-      g.lineCap = "round"; g.strokeStyle = "#1e293b"; g.lineWidth = 0.016 * k;
-      g.beginPath(); g.moveTo(hx * k, -hy * k); g.lineTo(kx * k, -ky * k); g.stroke();
-      g.lineWidth = 0.011 * k; g.strokeStyle = lift > .2 ? "#64748b" : "#0f172a";
-      g.beginPath(); g.moveTo(kx * k, -ky * k); g.lineTo(fx * k, -fy * k); g.stroke();
-      g.fillStyle = "#2563eb"; g.fillRect((hx - 0.011) * k, (-hy - 0.008) * k, 0.022 * k, 0.016 * k);
-      g.beginPath(); g.arc(fx * k, -fy * k, 0.0065 * k, 0, 2 * Math.PI); g.fillStyle = lift > .2 ? "#94a3b8" : "#0f172a"; g.fill();
+    const R = (x0, y0, w, h, c, r) => { g.fillStyle = c; if (r) { roundRect(g, x0 * k, -(y0 + h) * k, w * k, h * k, r * k); g.fill(); } else g.fillRect(x0 * k, -(y0 + h) * k, w * k, h * k); };
+    // дөңгелектер (протекторы айналады)
+    for (const [wx, wy, ph] of [[0.072, 0.083, phL], [-0.072, 0.083, phL], [0.072, -0.083, phR], [-0.072, -0.083, phR]]) {
+      R(wx - 0.033, wy - 0.014, 0.066, 0.028, "#111827", 0.006);
+      g.strokeStyle = "#4b5563"; g.lineWidth = Math.max(1, 0.002 * k);
+      const step = 0.011, off = ((ph || 0) * 0.0325) % step;
+      for (let t = -0.033 + ((off + step) % step); t < 0.033; t += step) {
+        g.beginPath(); g.moveTo((wx + t) * k, -(wy - 0.012) * k); g.lineTo((wx + t) * k, -(wy + 0.012) * k); g.stroke();
+      }
     }
-    g.fillStyle = color; roundRect(g, -0.05 * k, -0.04 * k, 0.1 * k, 0.08 * k, 0.014 * k); g.fill();
-    g.strokeStyle = "rgba(15,23,42,.55)"; g.lineWidth = 1.2; g.stroke();
-    g.fillStyle = "rgba(15,23,42,.55)"; g.fillRect(-0.03 * k, -0.022 * k, 0.045 * k, 0.044 * k);
-    g.fillStyle = "#ef4444"; g.beginPath(); g.arc(-0.012 * k, 0, 0.004 * k, 0, 2 * Math.PI); g.fill();
-    g.fillStyle = "#1e3a8a"; g.fillRect(0.04 * k, -0.012 * k, 0.026 * k, 0.024 * k);          // радар сервосы (SG90)
-    g.save(); g.translate(0.058 * k, 0); g.rotate(-(ra || 0));
-    g.fillStyle = "#0e7490"; g.fillRect(0.002 * k, -0.02 * k, 0.012 * k, 0.04 * k);           // HC-SR04 тақтасы
-    g.fillStyle = "#cbd5e1";
-    g.beginPath(); g.arc(0.016 * k, -0.01 * k, 0.0062 * k, 0, 2 * Math.PI); g.fill();
-    g.beginPath(); g.arc(0.016 * k, 0.01 * k, 0.0062 * k, 0, 2 * Math.PI); g.fill();
+    // шасси: акрил тақта, алды дөңгелектенген
+    g.beginPath();
+    g.moveTo(-0.13 * k, -0.068 * k); g.lineTo(0.07 * k, -0.068 * k);
+    g.quadraticCurveTo(0.135 * k, -0.068 * k, 0.135 * k, 0); g.quadraticCurveTo(0.135 * k, 0.068 * k, 0.07 * k, 0.068 * k);
+    g.lineTo(-0.13 * k, 0.068 * k); g.closePath();
+    g.fillStyle = "rgba(222,190,140,.92)"; g.fill();
+    g.strokeStyle = color; g.lineWidth = Math.max(1.5, 0.004 * k); g.stroke();
+    // сары моторлар
+    for (const [mx, my] of [[0.072, 0.05], [-0.072, 0.05], [0.072, -0.05], [-0.072, -0.05]]) R(mx - 0.024, my - 0.012, 0.048, 0.024, "#facc15", 0.003);
+    R(-0.128, -0.05, 0.05, 0.1, "#18181b", 0.004);                                   // батарея қорабы
+    R(-0.075, -0.024, 0.044, 0.048, "#dc2626", 0.003);                               // L298N
+    R(-0.068, -0.014, 0.016, 0.028, "#111827");                                      //   радиатор
+    R(-0.02, -0.036, 0.075, 0.072, "#1f2937", 0.004);                                // ESP32 шилд
+    R(-0.008, -0.022, 0.05, 0.044, "#0b1220", 0.002);                                //   ESP32
+    g.fillStyle = color; g.beginPath(); g.arc(0.017 * k, 0, 0.008 * k, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = "#ef4444"; g.beginPath(); g.arc(0.045 * k, 0.026 * k, 0.003 * k, 0, 2 * Math.PI); g.fill();
+    R(0.08, -0.058, 0.02, 0.016, "#7c3aed", 0.002);                                  // MPU-6050
+    R(0.085, -0.012, 0.024, 0.024, "#1d4ed8", 0.002);                                // SG90
+    g.save(); g.translate(0.112 * k, 0); g.rotate(-(ra || 0));                        // VL53L0X сервода
+    g.fillStyle = "#f8fafc"; g.fillRect(-0.004 * k, -0.016 * k, 0.012 * k, 0.032 * k);
+    g.fillStyle = "#6d28d9"; g.fillRect(0.004 * k, -0.011 * k, 0.008 * k, 0.022 * k);
+    g.fillStyle = "#020617"; g.beginPath(); g.arc(0.012 * k, 0, 0.0035 * k, 0, 2 * Math.PI); g.fill();
     g.restore();
     g.restore();
   }
+  const drawSpider = drawRover;
 
-  function miniSpider(canvas, rb, alg) {
+  function miniRover(canvas, rb, alg) {
     const g = canvas.getContext("2d"), w = canvas.width;
     g.clearRect(0, 0, w, w); g.strokeStyle = "#24304d"; g.lineWidth = 1;
     for (let i = w / 8; i < w; i += w / 8) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, w); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); }
-    drawSpider(g, w / 2, w / 2, Math.PI / 2, rb.phase || 0, rb.sl || 0, rb.sr || 0, COL[alg], w * 5.7, rb.radarAng || 0);
+    drawRover(g, w / 2, w / 2, Math.PI / 2, rb.phL || 0, rb.phR || 0, COL[alg], w * 2.6, rb.radarAng || 0);
   }
 
   // Уақыт графигі: series = [{color, t:[], y:[]}]
@@ -247,5 +257,5 @@
     });
   }
 
-  root.Render = { Scene, drawSpider, miniSpider, lineChart, barChart, COL, SOFT };
+  root.Render = { Scene, drawRover, drawSpider, miniRover, miniSpider: miniRover, lineChart, barChart, COL, SOFT };
 })(window);

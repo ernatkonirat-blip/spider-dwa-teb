@@ -1,12 +1,13 @@
 """
 СӨЖ №3, 14-нұсқа: DWA және TEB алгоритмдері.
-Төрт аяқты паук-роботтың (ESP32, 8 x SG90, радар: SG90 + HC-SR04) жергілікті навигациясын модельдеу.
+4 дөңгелекті роботтың (ESP32, L298N + 4 x DC мотор, радар: SG90 + VL53L0X, MPU-6050) жергілікті навигациясын модельдеу.
 
 Не модельденеді:
-  * Паук-роботтың кинематикасы: сол/оң аяқтардың қадам ұзындығы әртүрлі болса, робот
-    доғамен бұрылады ("аяқпен жасалған дифференциалды жетек"). Шектеу: |v| + |w|*b/2 <= v_max.
-  * Радар: кеудедегі SG90 сервосына орнатылған бір HC-SR04. Серво -60..+60 градус аралығында
-    20 градус қадаммен ары-бері бұрылады, әр қадамда бір өлшем (10 Гц), конусы 30 градус, шуы бар.
+  * 4WD кинематикасы (skid-steer): сол жақтың 2 моторы және оң жақтың 2 моторы бірге басқарылады,
+    v_L = v - w*b/2, v_R = v + w*b/2 (b — тиімді жол ені). Шектеу: |v| + |w|*b/2 <= v_max.
+  * Радар: алдыңғы SG90 сервосына орнатылған VL53L0X лазер датчигі. Серво -60..+60 градус аралығында
+    15 градус қадаммен ары-бері бұрылады (20 Гц), сәуле ені 25 градус, көру 1.2 м, шуы 1 см.
+  * Сценарийлер 3 x 2 м негізінде құрылып, робот өлшеміне сай 1.5 есе үлкейтілген (4.5 x 3 м).
   * Глобалды маршрут: белгілі картадағы A* (тек статикалық, картаға енгізілген кедергілер).
   * Жергілікті жоспарлау: DWA және TEB (жеңілдетілген, уақыт аралықтары бар серпімді таспа).
   * 3 сценарий: S1 қойма (статикалық), S2 динамикалық орта, S3 тар өткел.
@@ -37,34 +38,34 @@ from pathlib import Path
 import numpy as np
 
 # =====================================================================
-# 1. ПАРАМЕТРЛЕР (нақты пауктан өлшеген соң осы жерде түзетіледі)
+# 1. ПАРАМЕТРЛЕР (нақты роботтан өлшеген соң осы жерде түзетіледі)
 # =====================================================================
 ROBOT = dict(
-    R=0.10,            # соқтығысу радиусы (дене + аяқтар), м
-    b=0.12,            # сол және оң аяқтар табанының арасы, м
-    vmax=0.08,         # ең жоғары сызықтық жылдамдық ("Жылдам" режим), м/с
-    vmin=-0.03,        # артқа жүру жылдамдығы, м/с
-    wmax=1.2,          # ең жоғары бұрыштық жылдамдық, рад/с
-    av=0.15,           # сызықтық үдеу шегі, м/с^2
-    aw=1.8,            # бұрыштық үдеу шегі, рад/с^2
-    stride_max=20.0,   # иық сервосының ең үлкен қадамы, градус (main.py: HIP_SWING)
-    gait_T=0.6,        # vmax кезіндегі бір толық қадам циклінің ұзақтығы, с
+    R=0.14,            # соқтығысу радиусы (шасси 26 x 19 см), м
+    b=0.17,            # тиімді жол ені (skid-steer бұрылғанда сырғанайды), м
+    vmax=0.25,         # ең жоғары сызықтық жылдамдық, м/с
+    vmin=-0.10,        # артқа жүру жылдамдығы, м/с
+    wmax=2.0,          # ең жоғары бұрыштық жылдамдық, рад/с
+    av=0.40,           # сызықтық үдеу шегі, м/с^2
+    aw=3.0,            # бұрыштық үдеу шегі, рад/с^2
+    wheel=0.0325,      # дөңгелек радиусы, м
 )
-SIM = dict(dt=0.1, t_max=180.0, rec_every=2, goal_tol=0.06)
-ARENA = (3.0, 2.0)     # бөлме өлшемі, м
+SIM = dict(dt=0.1, t_max=120.0, rec_every=2, goal_tol=0.08)
+SCALE = 1.5            # сценарийлер 3 x 2 м негізінде, осы есе үлкейтіледі
+ARENA = (4.5, 3.0)     # бөлме өлшемі, м
 
-US = dict(             # радар: SG90 + HC-SR04
-    radar=dict(x=0.07, y=0.0, span=math.radians(60), step=math.radians(20)),  # кеудедегі орны және сканерлеу
-    fov=math.radians(30),   # конустың толық бұрышы
-    rmin=0.02, rmax=0.8,    # көру қашықтығы, м (алыс жалған эхоларды кесу үшін 0.8 м)
-    noise=0.005,            # өлшеу шуы (стандартты ауытқу), м
-    rays=7,                 # конус ішіндегі сәулелер саны (модельдеу үшін)
-    memory=8.0,             # сенсор нүктелерін есте сақтау уақыты, с
-    use_range=0.5,          # жергілікті картаға тек осы қашықтықтағы эхолар қосылады, м
+US = dict(             # радар: SG90 + VL53L0X
+    radar=dict(x=0.12, y=0.0, span=math.radians(60), step=math.radians(15), per_tick=2),  # алдыңғы орны және сканерлеу
+    fov=math.radians(25),   # лазер сәулесінің толық бұрышы
+    rmin=0.03, rmax=1.2,    # көру қашықтығы, м
+    noise=0.01,             # өлшеу шуы (стандартты ауытқу), м
+    rays=5,                 # сәуле ішіндегі сәулелер саны (модельдеу үшін)
+    memory=6.0,             # сенсор нүктелерін есте сақтау уақыты, с
+    use_range=0.9,          # жергілікті картаға тек осы қашықтықтағы өлшемдер қосылады, м
 )
-DWA = dict(nv=7, nw=15, horizon=2.0, lookahead=0.35,
-           alpha=1.0, beta=0.6, gamma=0.8, delta=1.2, safety=0.02)
-TEB = dict(n=12, lookahead=0.9, iters=12, d_safe=0.12, w_obs=0.8, w_smooth=0.35, w_path=0.15,
+DWA = dict(nv=7, nw=15, horizon=2.0, lookahead=0.6,
+           alpha=1.0, beta=0.6, gamma=0.8, delta=1.2, safety=0.03)
+TEB = dict(n=12, lookahead=1.3, iters=12, d_safe=0.16, w_obs=0.8, w_smooth=0.35, w_path=0.15,
            step=0.5, k_w=2.5)
 ASTAR = dict(res=0.04, inflate=0.03, soft=0.12)
 
@@ -88,7 +89,8 @@ class World:
 
     def __init__(self, sid, jitter=False, rng=None):
         rng = rng or np.random.default_rng(0)
-        W, H = ARENA
+        K = SCALE
+        W, H = ARENA[0] / K, ARENA[1] / K
         self.sid = sid
         boxes = [  # (cx, cy, hw, hh, mapped)
             (W / 2, -0.02, W / 2 + 0.04, 0.02, 1), (W / 2, H + 0.02, W / 2 + 0.04, 0.02, 1),
@@ -119,11 +121,14 @@ class World:
                       (2.00, 0.665, 0.04, 0.665, 1), (2.00, 1.835, 0.04, 0.165, 1),
                       (1.50 + jit(), 1.00 + jit(), 0.07, 0.07, 0)]
             circles += [(0.45, 0.45, 0.10, 1), (2.55, 1.55, 0.10, 1)]
-        self.B = np.array([b[:4] for b in boxes], float)
+        # 3 x 2 м негізіндегі сценарийді нақты өлшемге келтіру
+        self.start = (self.start[0] * K, self.start[1] * K, self.start[2])
+        self.goal = (self.goal[0] * K, self.goal[1] * K)
+        self.B = np.array([b[:4] for b in boxes], float) * K
         self.Bm = np.array([b[4] for b in boxes], bool)
-        self.C = np.array([c[:3] for c in circles], float).reshape(-1, 3)
+        self.C = np.array([c[:3] for c in circles], float).reshape(-1, 3) * K
         self.Cm = np.array([c[3] for c in circles], bool)
-        self.dyn = [list(d) for d in dyn]
+        self.dyn = [[d[0] * K, d[1] * K, d[2] * K, d[3] * K, d[4] * K * 1.5, d[5] * K, d[6]] for d in dyn]
         self.t = 0.0
         self.D = np.zeros((len(dyn), 5))  # x, y, r, vx, vy
         self._update_dyn()
@@ -362,7 +367,7 @@ def radar_seq():
 
 
 def leg_limit(v, w):
-    """Аяқ қадамының шегі: ең ұзын қадамды жақ stride_max-тан аспауы керек."""
+    """Дөңгелек шегі: жылдамырақ жақтың дөңгелегі vmax-тан аспауы керек."""
     s = abs(v) + abs(w) * ROBOT["b"] / 2
     if s > ROBOT["vmax"]:
         k = ROBOT["vmax"] / s
@@ -371,10 +376,8 @@ def leg_limit(v, w):
 
 
 def strides(v, w):
-    """(v, w) -> сол және оң аяқтардың иық бұрышы (градус). main.py-дағы HIP_SWING-ке сәйкес."""
-    vl, vr = v - w * ROBOT["b"] / 2, v + w * ROBOT["b"] / 2
-    k = ROBOT["stride_max"] / ROBOT["vmax"]
-    return vl * k, vr * k
+    """(v, w) -> сол және оң жақ дөңгелектердің жылдамдығы, vmax-тан пайызбен (main.py: L298N PWM)."""
+    return 100 * (v - w * ROBOT["b"] / 2) / ROBOT["vmax"], 100 * (v + w * ROBOT["b"] / 2) / ROBOT["vmax"]
 
 
 class Spider:
@@ -383,7 +386,8 @@ class Spider:
         self.rng, self.noise = rng, noise
         self.x, self.y, self.th = world.start
         self.v = self.wz = 0.0
-        self.phase = 0.0
+        self.phL = self.phR = 0.0
+        self.rk = 0
         self.per = Perception(world, mode, rng, noise)
         self.path = path if mode == "sensor" else (astar_path(self.per.sdf_static, world.start, world.goal)
                                                    if path is not None else None)
@@ -489,7 +493,7 @@ class Spider:
         kap = dth / Ls
         tq = 0.0 if t_prev is None else np.minimum(t_prev[1:], 3.0)
         clear = self.per.sdf(B[1:, 0], B[1:, 1], tq) - ROBOT["R"]    # кедергінің сол уақыттағы болжамды орны
-        vlim = ROBOT["vmax"] / (1 + kap * ROBOT["b"] / 2)            # аяқ қадамы шегі
+        vlim = ROBOT["vmax"] / (1 + kap * ROBOT["b"] / 2)            # дөңгелек шегі
         vlim = np.minimum(vlim, ROBOT["wmax"] / np.maximum(kap, 1e-6))
         vlim = np.minimum(vlim, 0.015 + np.sqrt(2 * ROBOT["av"] * np.maximum(clear, 0)))
         n = len(Ls)
@@ -593,8 +597,13 @@ class Spider:
         if gd < SIM["goal_tol"]:
             self.done, self.ok, self.v, self.wz = True, self.nc == 0, 0.0, 0.0
             return
-        self.ra = self.seq[tick % len(self.seq)]         # радар сервосы келесі бұрышқа
-        self.us[0], self.hits = self.per.sense(self, self.ra, self.w.t)
+        hits = []
+        for q in range(US["radar"].get("per_tick", 1)):    # радар бір қадамда per_tick бұрышты өлшейді
+            self.ra = self.seq[self.rk % len(self.seq)]
+            self.rk += 1
+            self.us[0], h = self.per.sense(self, self.ra, self.w.t)
+            hits += h
+        self.hits = hits
         self.maybe_replan()
         t0 = time.perf_counter()
         v, w = self.plan_dwa() if self.alg == "DWA" else self.plan_teb()
@@ -609,12 +618,13 @@ class Spider:
         self.wz = float(np.clip(w, self.wz - ROBOT["aw"] * dt, self.wz + ROBOT["aw"] * dt))
         self.v, self.wz = leg_limit(self.v, self.wz)
         va, wa = self.v, self.wz
-        if self.noise:                                  # аяқтың тайғанауы
+        if self.noise:                                  # дөңгелектің сырғанауы
             va *= 1 + self.rng.normal(0, 0.03); wa *= 1 + self.rng.normal(0, 0.03)
         self.th = float(wrap(self.th + wa * dt))
         self.x += va * math.cos(self.th) * dt; self.y += va * math.sin(self.th) * dt
         sl, sr = strides(self.v, self.wz)
-        self.phase = (self.phase + 2 * math.pi * dt / ROBOT["gait_T"] * max(abs(sl), abs(sr)) / ROBOT["stride_max"]) % (2 * math.pi)
+        self.phL = (self.phL + sl / 100 * ROBOT["vmax"] * dt / ROBOT["wheel"]) % (2 * math.pi)
+        self.phR = (self.phR + sr / 100 * ROBOT["vmax"] * dt / ROBOT["wheel"]) % (2 * math.pi)
         self.L += abs(va) * dt; self.T += dt
         self.smooth += abs(self.wz - w_prev)
         c = float(self.w.sdf_true(self.x, self.y)[0]) - ROBOT["R"]
@@ -679,7 +689,7 @@ def make_frame(world, bots):
         m = b.metrics()
         sl, sr = strides(b.v, b.wz)
         r = dict(x=round(b.x, 4), y=round(b.y, 4), th=round(b.th, 3), v=round(b.v, 4), w=round(b.wz, 3),
-                 ph=round(b.phase, 2), sl=round(sl, 1), sr=round(sr, 1), c=round(b.clear, 3),
+                 pL=round(b.phL, 2), pR=round(b.phR, 2), sl=round(sl), sr=round(sr), c=round(b.clear, 3),
                  us=[round(u, 3) for u in b.us], ra=round(b.ra, 3), hit=[[round(p[0], 3), round(p[1], 3)] for p in b.hits],
                  m=[round(m["L"], 3), round(m["Tm"], 1), round(m["tp"], 2), round(m["dmin"], 3), m["Nc"], round(m["eg"], 3)],
                  done=int(b.done), ok=int(b.ok))
@@ -815,7 +825,7 @@ def save_outputs(out, runs_data, batch_res, runs):
 def build_viewer(out, scen_data, batch_res, mode, default_sid, runs):
     tpl = (Path(__file__).resolve().parent / "v14_viewer_template.html").read_text(encoding="utf-8")
     data = dict(
-        meta=dict(mode=mode, robot=ROBOT, us=US, dwa=DWA, teb=TEB,
+        meta=dict(mode=mode, robot=ROBOT, us=US, dwa=DWA, teb=TEB, scale=SCALE,
                   sim=SIM, runs=runs, generated=time.strftime("%Y-%m-%d %H:%M"), default=str(default_sid)),
         scen={str(k): dict(v, title=SCENARIOS[k][0], sub=SCENARIOS[k][1]) for k, v in scen_data.items()},
         batch=batch_res,
@@ -841,7 +851,7 @@ def open_window(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="СӨЖ №3, 14-нұсқа: паук-роботтағы DWA және TEB")
+    ap = argparse.ArgumentParser(description="СӨЖ №3, 14-нұсқа: 4 дөңгелекті роботтағы DWA және TEB")
     ap.add_argument("--scenario", type=int, default=1, choices=[1, 2, 3])
     ap.add_argument("--perception", default="sensor", choices=["sensor", "ideal"])
     ap.add_argument("--batch", action="store_true", help="қайталама сынақтар сериясы (екі режимде)")

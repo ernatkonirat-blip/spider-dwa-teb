@@ -1,18 +1,20 @@
 /*
- * Нақты паук-робот: байланыс (Bluetooth LE / Wi-Fi / Демо) және сайттағы «ми» (DWA / TEB).
+ * Нақты 4WD робот (ESP32, L298N, 4 × DC мотор, SG90 + VL53L0X, MPU-6050):
+ * байланыс (Bluetooth LE / Wi-Fi / Демо) және сайттағы «ми» (DWA / TEB).
  *
  * Хаттама — JSON жолдары, әрқайсысы "\n"-мен аяқталады.
  *   Сайт -> робот:
  *     {"c":"vw","v":0.05,"w":0.30}   жылдамдық командасы (м/с, рад/с) — автономды режимде
  *     {"c":"m","k":"F"}               қолмен: F алға, B артқа, L солға, R оңға, S тоқта
  *     {"c":"spd","v":2}               жүріс жылдамдығы 1..3
- *     {"c":"act","k":"W"}             әрекет: W сәлем, D би, Z отыр, U тұр
+ *     {"c":"act","k":"SPIN"}          әрекет: SPIN 360° айналу, EIGHT сегіздік, SCAN радар 180°, GYRO гироскопты нөлдеу
  *     {"c":"pose","x":0.3,"y":0.3,"th":0}   одометрияны нөлдеу
- *     {"c":"usr","r":0.8}             HC-SR04 көру қашықтығы, м (одан алыс эхо есептелмейді)
- *     {"c":"cfg","v":{...}}           баптау: rmax, rmin, span, rstep, trim, rsign, step, turn, yaw, vmax, wmax
+ *     {"c":"usr","r":1.2}             VL53L0X көру қашықтығы, м (одан алыс эхо есептелмейді)
+ *     {"c":"cfg","v":{...}}           баптау: rmax, rmin, span, rstep, trim, rsign, vmax, wmax, vfull, dead, bal, turn, yaw
  *     {"c":"stop"}                    бәрін тоқтату
  *   Робот -> сайт (10 Гц):
- *     {"x":..,"y":..,"th":..,"v":..,"w":..,"rs":[[-20,0.42],[0,1.10]],"ra":0,"sl":12.5,"sr":8.0}
+ *     {"x":..,"y":..,"th":..,"v":..,"w":..,"rs":[[-15,0.42],[0,1.10]],"ra":0,"pl":45,"pr":60,"imu":1,"fw":"14.1"}
+ *     pl / pr — сол / оң жақ моторлардың PWM-і, % (теріс — артқа)
  *     rs — соңғы пакеттен бергі радар өлшемдері: [серво бұрышы °, қашықтық м], бұрыш роботқа қатысты (+ солға)
  *
  * Bluetooth: Nordic UART Service (NUS). Wi-Fi: робот http://IP/bridge көпір бетін ашады,
@@ -30,7 +32,7 @@
     async connect() {
       if (!navigator.bluetooth) throw new Error("Бұл браузерде Web Bluetooth жоқ. Chrome немесе Edge қолданыңыз.");
       this.onState("wait", "Құрылғы таңдалуда…");
-      this.dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "Spider" }], optionalServices: [NUS] });
+      this.dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "Rover" }], optionalServices: [NUS] });
       this.dev.addEventListener("gattserverdisconnected", () => this.onState("off", "Байланыс үзілді"));
       this.onState("wait", "Қосылуда…");
       const srv = await this.dev.gatt.connect(), svc = await srv.getPrimaryService(NUS);
@@ -38,7 +40,7 @@
       this.tx = await svc.getCharacteristic(NUS_TX);
       await this.tx.startNotifications();
       this.tx.addEventListener("characteristicvaluechanged", e => this.feed(new TextDecoder().decode(e.target.value)));
-      this.onState("on", "Bluetooth: " + (this.dev.name || "SpiderBot"));
+      this.onState("on", "Bluetooth: " + (this.dev.name || "Rover14"));
     }
     feed(s) {
       this.buf += s; let i;
@@ -63,7 +65,7 @@
     constructor(onMsg, onState, ip) { this.onMsg = onMsg; this.onState = onState; this.ip = ip; this.origin = "http://" + ip; }
     connect() {
       this.onState("wait", "Көпір терезесі ашылуда…");
-      this.win = window.open(this.origin + "/bridge", "spiderbridge", "width=380,height=260");
+      this.win = window.open(this.origin + "/bridge", "roverbridge", "width=380,height=260");
       if (!this.win) throw new Error("Қалқымалы терезеге рұқсат беріңіз (браузер бұғаттады).");
       this.h = e => {
         if (e.origin !== this.origin) return;
@@ -80,7 +82,7 @@
     disconnect() { this.cleanup(); try { this.win && this.win.close(); } catch (e) {} this.onState("off", "Қосылмаған"); }
   }
 
-  // Виртуалды паук: робот жоқ кезде панельді тексеруге арналған (нақты робот сияқты телеметрия жібереді)
+  // Виртуалды робот: нақты робот жоқ кезде панельді тексеруге арналған (нақты робот сияқты телеметрия жібереді)
   class DemoLink {
     constructor(onMsg, onState, room) {
       this.onMsg = onMsg; this.onState = onState;
@@ -90,10 +92,10 @@
       [[W * 0.35, H * 0.45, 0.08], [W * 0.62, H * 0.7, 0.07]].forEach(([x, y, r]) => this.world.C.push({ x, y, r, m: false, vx: 0, vy: 0 }));
       this.world.B.push({ cx: W * 0.55, cy: H * 0.25, hw: 0.08, hh: 0.12, m: false });
       this.per = new V.Perception(this.world, "sensor", V.RNG(5), true, this.cfg); this.per.refreshMap();
-      this.s = { x: 0.3, y: 0.3, th: 0, v: 0, w: 0, phase: 0 }; this.cmd = { v: 0, w: 0 }; this.spd = 2; this.us = [2]; this.k = 0; this.seq = V.radarSeq(this.cfg.US);
+      this.s = { x: this.world.start[0], y: this.world.start[1], th: 0, v: 0, w: 0, phase: 0 }; this.cmd = { v: 0, w: 0 }; this.spd = 2; this.us = [2]; this.k = 0; this.seq = V.radarSeq(this.cfg.US);
     }
     connect() {
-      this.onState("on", "Демо: виртуалды паук");
+      this.onState("on", "Демо: виртуалды 4WD робот");
       this.timer = setInterval(() => this.tick(), 100);
     }
     send(o) {
@@ -117,11 +119,14 @@
       let [v, w] = V.legLimit(this.cmd.v, this.cmd.w, RB);
       s.v = V.clamp(v, s.v - RB.av * dt, s.v + RB.av * dt); s.w = V.clamp(w, s.w - RB.aw * dt, s.w + RB.aw * dt);
       s.th = V.wrap(s.th + s.w * dt); s.x += s.v * Math.cos(s.th) * dt; s.y += s.v * Math.sin(s.th) * dt;
-      const [sl, sr] = V.strides(s.v, s.w, RB);
-      const ma = this.seq[this.k++ % this.seq.length], R = this.cfg.US.radar, c = Math.cos(s.th), sn = Math.sin(s.th);
-      const r = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * R.x - sn * R.y, s.y + sn * R.x + c * R.y, s.th + ma) + (Math.random() - 0.5) * 0.01);
-      const deg = Math.round(ma * 180 / Math.PI);
-      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, rs: [[deg, +r.toFixed(3)]], ra: deg, sl, sr, imu: 1, fw: "демо" }));
+      const [pl, pr] = V.wheels(s.v, s.w, RB), R = this.cfg.US.radar, c = Math.cos(s.th), sn = Math.sin(s.th), rs = [];
+      let deg = 0;
+      for (let q = 0; q < (R.per_tick || 1); q++) {                 // VL53L0X: 100 мс ішінде 2 өлшем
+        const ma = this.seq[this.k++ % this.seq.length];
+        const r = Math.min(this.cfg.US.rmax, this.per.raycast(s.x + c * R.x - sn * R.y, s.y + sn * R.x + c * R.y, s.th + ma) + (Math.random() - 0.5) * 0.02);
+        deg = Math.round(ma * 180 / Math.PI); rs.push([deg, +r.toFixed(3)]);
+      }
+      this.onMsg(JSON.stringify({ x: s.x, y: s.y, th: s.th, v: s.v, w: s.w, rs, ra: deg, pl: Math.round(pl), pr: Math.round(pr), imu: 1, fw: "демо" }));
     }
     disconnect() { clearInterval(this.timer); this.onState("off", "Қосылмаған"); }
   }
@@ -130,28 +135,31 @@
   const scene = new R.Scene($("rcv"));
   let link = null, linkType = "ble", alg = "DWA", auto = false, tool = "view", spd = 2;
   // ===== Баптау және калибровка: браузерде сақталады, роботқа {"c":"cfg"} болып жіберіледі =====
-  const CAL_KEY = "spider14_cal_v1";
-  const CAL_DEF = { rmax: 0.6, use: 0.4, rmin: 0.06, span: 60, rstep: 20, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.08, wmax: 1.2, R: 0.10, goal: 0.06, step: 0.045, turn: 1.0, yaw: 1 };
+  const CAL_KEY = "rover14_cal_v1";
+  const CAL_DEF = { rmax: 1.2, use: 0.9, rmin: 0.04, span: 60, rstep: 15, trim: 0, rsign: 1, self: {}, memory: 6, vmax: 0.25, wmax: 2.0, R: 0.14, goal: 0.08,
+                    vfull: 0.5, dead: 0.35, bal: 0, turn: 1.0, yaw: 1 };
   let cal = Object.assign({}, CAL_DEF);
   try { Object.assign(cal, JSON.parse(localStorage.getItem(CAL_KEY) || "{}")); } catch (e) {}
   const CAL_UI = [
-    ["Радар: SG90 + HC-SR04 (кеудеде)", "#0e7490", [
-      ["rmax", "Көру қашықтығы", 0.15, 1.5, 0.05, v => (v * 100).toFixed(0) + " см"],
-      ["use", "Картаға қосу қашықтығы", 0.1, 1.2, 0.05, v => (v * 100).toFixed(0) + " см"],
+    ["Радар: SG90 + VL53L0X (алдыңғы жақта)", "#0e7490", [
+      ["rmax", "Көру қашықтығы", 0.3, 2.0, 0.05, v => (v * 100).toFixed(0) + " см"],
+      ["use", "Картаға қосу қашықтығы", 0.2, 1.5, 0.05, v => (v * 100).toFixed(0) + " см"],
       ["rmin", "Жақын шектеу (одан жақынын елемеу)", 0, 0.25, 0.01, v => (v * 100).toFixed(0) + " см"],
       ["memory", "Нүктелер жады", 1, 15, 0.5, v => v.toFixed(1) + " с"],
       ["span", "Сканерлеу бұрышы (±)", 20, 90, 5, v => "±" + v.toFixed(0) + "°"],
-      ["rstep", "Серво қадамы", 10, 45, 5, v => v.toFixed(0) + "°"],
+      ["rstep", "Серво қадамы", 5, 30, 5, v => v.toFixed(0) + "°"],
       ["trim", "Серво ортасын түзету (тура алға)", -30, 30, 1, v => (v > 0 ? "+" : "") + v.toFixed(0) + "°"],
       ["rsign", "Серво бағытын кері ету", "bool"]]],
     ["Қозғалыс", "#4f8cff", [
-      ["vmax", "Ең жоғары жылдамдық", 0.02, 0.2, 0.005, v => (v * 100).toFixed(1) + " см/с"],
-      ["wmax", "Ең жоғары бұрылу", 0.3, 3, 0.05, v => v.toFixed(2) + " рад/с"],
-      ["R", "Робот радиусы (қауіпсіздік)", 0.06, 0.2, 0.005, v => (v * 100).toFixed(1) + " см"],
-      ["goal", "Мақсатқа жету дәлдігі", 0.03, 0.2, 0.01, v => (v * 100).toFixed(0) + " см"]]],
-    ["Одометрия", "#22c55e", [
-      ["step", "Бір цикл жолы (STEP_M)", 0.01, 0.12, 0.001, v => (v * 1000).toFixed(0) + " мм"],
-      ["turn", "Бұрылу коэффициенті (гироскопсыз)", 0.3, 3, 0.05, v => v.toFixed(2)],
+      ["vmax", "Ең жоғары жылдамдық", 0.08, 0.5, 0.01, v => (v * 100).toFixed(0) + " см/с"],
+      ["wmax", "Ең жоғары бұрылу", 0.5, 4, 0.1, v => v.toFixed(1) + " рад/с"],
+      ["R", "Робот радиусы (қауіпсіздік)", 0.10, 0.25, 0.005, v => (v * 100).toFixed(1) + " см"],
+      ["goal", "Мақсатқа жету дәлдігі", 0.04, 0.25, 0.01, v => (v * 100).toFixed(0) + " см"]]],
+    ["Моторлар және одометрия", "#22c55e", [
+      ["vfull", "PWM 100% кездегі жылдамдық", 0.2, 1.2, 0.01, v => (v * 100).toFixed(0) + " см/с"],
+      ["dead", "Моторлар қозғала бастайтын PWM", 0, 0.7, 0.01, v => (v * 100).toFixed(0) + "%"],
+      ["bal", "Сол / оң теңгерім (түзу жүру)", -0.2, 0.2, 0.01, v => (v > 0 ? "оң +" : v < 0 ? "сол +" : "") + (Math.abs(v) * 100).toFixed(0) + "%"],
+      ["turn", "Бұрылу коэффициенті (гироскопсыз)", 0.5, 3, 0.05, v => v.toFixed(2)],
       ["yaw", "Гироскоп бағытын кері ету (YAW −1)", "bool"]]],
   ];
   function calToCfg() {
@@ -161,7 +169,8 @@
     cfg.ROBOT.vmax = cal.vmax; cfg.ROBOT.wmax = cal.wmax; cfg.ROBOT.R = cal.R; cfg.SIM.goal_tol = cal.goal;
   }
   function calToRobot() {
-    return { rmax: cal.rmax, rmin: cal.rmin, span: cal.span, rstep: cal.rstep, trim: cal.trim, rsign: cal.rsign, step: cal.step, turn: cal.turn, yaw: cal.yaw, vmax: cal.vmax, wmax: cal.wmax };
+    return { rmax: cal.rmax, rmin: cal.rmin, span: cal.span, rstep: cal.rstep, trim: cal.trim, rsign: cal.rsign, vmax: cal.vmax, wmax: cal.wmax,
+             vfull: cal.vfull, dead: cal.dead, bal: cal.bal, turn: cal.turn, yaw: cal.yaw };
   }
   let calTimer = null;
   function calChanged() {
@@ -195,7 +204,7 @@
       }
       box.appendChild(grp);
     }
-    $("stepInfo").textContent = `Қазіргі STEP_M = ${(cal.step * 1000).toFixed(0)} мм. Тест кезінде одометрия бойынша ${(cal.vmax * 10 * 100).toFixed(0)} см жүруі керек.`;
+    $("stepInfo").textContent = `Қазіргі PWM 100% жылдамдығы = ${(cal.vfull * 100).toFixed(0)} см/с, өлі аймақ ${(cal.dead * 100).toFixed(0)}%. Модель бойынша тест кезінде робот 100 см жүруі керек.`;
   }
   let learn = null, rec = null, recT0 = 0;
   function selfText() {
@@ -243,8 +252,10 @@
     if (now - rateT > 1000) { rate = rateCnt * 1000 / (now - rateT); rateCnt = 0; rateT = now; }
     if (typeof d.x === "number") { bot.x = d.x; bot.y = d.y; bot.th = d.th; }
     else { bot.th = V.wrap(bot.th + (d.w || 0) * dt); bot.x += (d.v || 0) * Math.cos(bot.th) * dt; bot.y += (d.v || 0) * Math.sin(bot.th) * dt; }
-    bot.v = d.v || 0; bot.wz = d.w || 0; bot.sl = d.sl || 0; bot.sr = d.sr || 0;
-    bot.phase = (bot.phase + 2 * Math.PI * dt / cfg.ROBOT.gait_T * Math.max(Math.abs(bot.sl), Math.abs(bot.sr)) / cfg.ROBOT.stride_max) % (2 * Math.PI);
+    bot.v = d.v || 0; bot.wz = d.w || 0; bot.sl = d.pl || 0; bot.sr = d.pr || 0;
+    { const [wl, wr] = V.wheels(bot.v, bot.wz, cfg.ROBOT);                       // дөңгелектердің айналу бұрышы (сурет үшін)
+      bot.phL = ((bot.phL || 0) + wl / 100 * cfg.ROBOT.vmax * dt / cfg.ROBOT.wheel) % (2 * Math.PI);
+      bot.phR = ((bot.phR || 0) + wr / 100 * cfg.ROBOT.vmax * dt / cfg.ROBOT.wheel) % (2 * Math.PI); }
     bot.T += dt; world.t += dt;
     // Радар өлшемдері: [бұрыш °, қашықтық м]. Ескі прошивка (us: [..]) болса, алғашқы мәнді тура алға деп аламыз
     const rs = Array.isArray(d.rs) ? d.rs : (Array.isArray(d.us) && typeof d.us[0] === "number" ? [[0, d.us[0]]] : []);
@@ -254,10 +265,10 @@
       if (!Array.isArray(it) || typeof it[1] !== "number") continue;
       const ma = it[0] * Math.PI / 180, deg = Math.round(it[0]);
       let r = it[1];
-      if (learn) (learn[deg] = learn[deg] || []).push(r);                          // өз аяғын үйрену
+      if (learn) (learn[deg] = learn[deg] || []).push(r);                          // өз корпусын үйрену
       const selfR = (cal.self || {})[deg];
-      if (selfR && r < selfR) r = cfg.US.rmax;                                     // бұл — роботтың өз аяғы
-      if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын (өз аяғы) — елемейміз
+      if (selfR && r < selfR) r = cfg.US.rmax;                                     // бұл — роботтың өз корпусы
+      if (r < cal.rmin) r = cfg.US.rmax;                                         // тым жақын — елемейміз
       r = Math.min(r, cfg.US.rmax);
       bot.us[0] = r; bot.radarAng = ma; bot.scan[ma.toFixed(3)] = r;
       bot.per.integrate(bot.x + c * RD.x - s * RD.y, bot.y + s * RD.x + c * RD.y, bot.th + ma, r, world.t);
@@ -319,9 +330,9 @@
     const ust = d => d >= rmax - 1e-3 ? "эхо жоқ" : (d * 100).toFixed(0) + " см";
     const ra = bot.radarAng || 0;
     $("tele").innerHTML =
-      bar("Радар бұрышы", ra, cfg.US.radar.span, (ra * 180 / Math.PI).toFixed(0) + "°", "#0e7490", true) + bar("HC-SR04", us[0], rmax, ust(us[0]), col(us[0])) +
-      bar("Сол аяқтар", bot.sl || 0, cfg.ROBOT.stride_max, (bot.sl || 0).toFixed(1) + "°", R.COL[alg], true) +
-      bar("Оң аяқтар", bot.sr || 0, cfg.ROBOT.stride_max, (bot.sr || 0).toFixed(1) + "°", R.COL[alg], true) +
+      bar("Радар бұрышы", ra, cfg.US.radar.span, (ra * 180 / Math.PI).toFixed(0) + "°", "#0e7490", true) + bar("VL53L0X", us[0], rmax, ust(us[0]), col(us[0])) +
+      bar("Сол моторлар", bot.sl || 0, 100, (bot.sl || 0).toFixed(0) + "% PWM", R.COL[alg], true) +
+      bar("Оң моторлар", bot.sr || 0, 100, (bot.sr || 0).toFixed(0) + "% PWM", R.COL[alg], true) +
       `<div class="kv"><span>Орны (x, y)</span><b>${bot.x.toFixed(2)}, ${bot.y.toFixed(2)} м</b><span>Бағыты θ</span><b>${(bot.th * 180 / Math.PI).toFixed(0)}°</b>
        <span>v / ω</span><b>${(bot.v * 100).toFixed(1)} см/с · ${bot.wz.toFixed(2)} рад/с</b>
        <span>Гироскоп</span><b>${t.imu === undefined ? "—" : t.imu ? "бар" : "жоқ"}</b><span>Нұсқа</span><b>${t.fw || "—"}</b>
@@ -333,9 +344,9 @@
 
   // ===================== Басқару элементтері =====================
   const notes = {
-    ble: "Bluetooth: Chrome немесе Edge (Windows, Android, macOS). Робот «SpiderBot» атымен көрінеді.",
-    wifi: "Wi-Fi: компьютерді алдымен «SpiderBot» желісіне қос, сосын «Қосылу» бас. Ашылған кішкентай көпір терезесін жаппа.",
-    demo: "Демо: виртуалды паук. Робот жоқ кезде панельді, DWA мен TEB жұмысын тексеруге арналған."
+    ble: "Bluetooth: Chrome немесе Edge (Windows, Android, macOS). Робот «Rover14» атымен көрінеді.",
+    wifi: "Wi-Fi: компьютерді алдымен «Rover14» желісіне қос, сосын «Қосылу» бас. Ашылған кішкентай көпір терезесін жаппа.",
+    demo: "Демо: виртуалды 4WD робот. Нақты робот жоқ кезде панельді, DWA мен TEB жұмысын тексеруге арналған."
   };
   document.querySelectorAll("#linkSeg button").forEach(b => b.onclick = () => {
     if (link) return;
@@ -381,31 +392,31 @@
     if (!recDone) return;
     const blob = new Blob([JSON.stringify({ fw: tel && tel.fw, alg, goal: world.goal, room, cal, rows: recDone })], { type: "application/json" });
     const a = document.createElement("a"), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-    a.href = URL.createObjectURL(blob); a.download = `spider_log_${ts}.json`; a.click(); URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(blob); a.download = `rover_log_${ts}.json`; a.click(); URL.revokeObjectURL(a.href);
   };
   $("bCalDef").onclick = () => { cal = Object.assign({}, CAL_DEF); buildCal(); calChanged(); log("Баптау әдепкі мәндерге қайтарылды"); };
-  // Қадам калибровкасы: 10 с бойы v = vmax командасы, сосын нақты жолды өлшеп енгізу
+  // Жылдамдық калибровкасы: 4 с бойы v = 0.25 м/с командасы, сосын нақты жолды өлшеп енгізу
   let stepTimer = null;
   $("bStepTest").onclick = () => {
     if (!link) { log("Алдымен роботқа қосылыңыз"); return; }
-    if (stepTimer) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 10 с алға"; return; }
+    if (stepTimer) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 4 с алға"; return; }
     setAuto(false);
     const t0 = performance.now();
     $("bStepTest").querySelector("span").textContent = "Тоқтату";
-    log(`Қадам тесті басталды: 10 с, v = ${(cal.vmax * 100).toFixed(1)} см/с`);
+    log("Жылдамдық тесті басталды: 4 с, v = 25 см/с");
     stepTimer = setInterval(() => {
       const el = (performance.now() - t0) / 1000;
-      if (el >= 10) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 10 с алға"; log("Қадам тесті бітті. Робот жүрген жолды өлшеп, см-мен жаз."); return; }
-      link.send({ c: "vw", v: cal.vmax, w: 0 });
+      if (el >= 4) { clearInterval(stepTimer); stepTimer = null; link.send({ c: "stop" }); $("bStepTest").querySelector("span").textContent = "Тест: 4 с алға"; log("Тест бітті. Робот жүрген жолды өлшеп, см-мен жаз (күтілген: 100 см)."); return; }
+      link.send({ c: "vw", v: 0.25, w: 0 });
     }, 100);
   };
   $("bStepApply").onclick = () => {
     const d = +$("stepMeas").value / 100;
     if (!(d > 0)) { log("Робот жүрген жолды см-мен жаз"); return; }
-    const old = cal.step;
-    cal.step = Math.min(0.12, Math.max(0.01, old * d / (cal.vmax * 10)));
+    const old = cal.vfull;
+    cal.vfull = Math.min(1.2, Math.max(0.2, old * d / (0.25 * 4)));
     buildCal(); calChanged();
-    log(`STEP_M: ${(old * 1000).toFixed(0)} мм → ${(cal.step * 1000).toFixed(0)} мм (өлшенген жол ${(d * 100).toFixed(1)} см)`);
+    log(`PWM 100% жылдамдығы: ${(old * 100).toFixed(0)} → ${(cal.vfull * 100).toFixed(0)} см/с (өлшенген жол ${(d * 100).toFixed(1)} см, күтілген 100 см)`);
   };
   document.querySelectorAll("#algSeg button").forEach(b => b.onclick = () => {
     alg = b.dataset.a; document.querySelectorAll("#algSeg button").forEach(x => x.classList.toggle("on", x === b)); bot.band = null; draw();
@@ -420,8 +431,9 @@
   };
   $("bStopAll").onclick = () => { setAuto(false); link && link.send({ c: "stop" }); log("STOP"); };
   $("bResetPose").onclick = () => {
-    bot.x = 0.3; bot.y = 0.3; bot.th = 0; bot.trail = []; bot.per.pts = [];
-    link && link.send({ c: "pose", x: 0.3, y: 0.3, th: 0 }); replanGlobal(); draw(); log("Одометрия нөлденді: (0.30, 0.30), θ = 0°");
+    const p0 = 0.35;                                                   // робот радиусы 14 см: қабырғадан 35 см
+    bot.x = p0; bot.y = p0; bot.th = 0; bot.trail = []; bot.per.pts = [];
+    link && link.send({ c: "pose", x: p0, y: p0, th: 0 }); replanGlobal(); draw(); log("Одометрия нөлденді: (0.35, 0.35), θ = 0°");
   };
   ["roomW", "roomH"].forEach(id => $(id).onchange = () => { setupWorld(); show(); });
   ["gx", "gy"].forEach(id => $(id).onchange = () => { world.goal = [+$("gx").value, +$("gy").value]; replanGlobal(); draw(); });

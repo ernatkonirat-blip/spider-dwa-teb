@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>СӨЖ №3 · 14-нұсқа · DWA және TEB · Паук-робот</title>
+<title>СӨЖ №3 · 14-нұсқа · DWA және TEB · 4WD робот</title>
 <style>
 :root{
   --bg:#0b1020; --panel:#121a2e; --panel2:#18223a; --line:#24304d; --text:#e6ebf5; --mute:#8b97b3;
@@ -123,7 +123,7 @@ footer{padding:6px 22px 20px;color:var(--mute);font-size:12px}
     <div class="logo"><svg class="i" style="width:24px;height:24px"><use href="#i-spider"/></svg></div>
     <div>
       <h1>СӨЖ №3 · 14-нұсқа: DWA және TEB алгоритмдері</h1>
-      <p>Төрт аяқты паук-робот · ESP32 · 8 × SG90 · радар (SG90 + HC-SR04) · жергілікті навигация және динамикалық кедергілерді айналып өту</p>
+      <p>4 дөңгелекті робот · ESP32 · L298N + 4 × DC мотор · радар (SG90 + VL53L0X) · жергілікті навигация және динамикалық кедергілерді айналып өту</p>
     </div>
   </div>
   <div class="tabs" id="tabs"></div>
@@ -229,7 +229,7 @@ for (const k in DATA.scen) {
   b.title = DATA.scen[k].title; b.dataset.k = k;
   b.onclick = () => setScenario(k); tabs.appendChild(b);
 }
-$("modeTxt").textContent = M.mode === "sensor" ? "радар HC-SR04 + карта" : "идеал (бәрін көреді)";
+$("modeTxt").textContent = M.mode === "sensor" ? "радар VL53L0X + карта" : "идеал (бәрін көреді)";
 $("gen").textContent = M.generated;
 
 const sp = $("speed");
@@ -271,10 +271,10 @@ for (const a of ALGS) {
   <div class="hw">
     <canvas class="mini" id="mini-${a}" width="192" height="192"></canvas>
     <div class="bars">
-      <div class="bar"><span>Сол аяқтар</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0°</b></div>
-      <div class="bar"><span>Оң аяқтар</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0°</b></div>
+      <div class="bar"><span>Сол дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0%</b></div>
+      <div class="bar"><span>Оң дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0%</b></div>
       <div class="bar"><span>Радар бұрышы</span><div class="track mid"><div class="fill" id="${a}-ur"></div></div><b id="${a}-uR">—</b></div>
-      <div class="bar"><span>HC-SR04</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
+      <div class="bar"><span>VL53L0X</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
       <div class="vw" id="${a}-vw">0</div>
     </div>
   </div>`;
@@ -282,10 +282,10 @@ for (const a of ALGS) {
 
 // параметрлер
 const PL = [
-  ["Соқтығысу радиусы R", RB.R+" м"],["Аяқтар арасы b", RB.b+" м"],["v max", RB.vmax+" м/с"],["v min (артқа)", RB.vmin+" м/с"],
-  ["ω max", RB.wmax+" рад/с"],["Үдеу a_v", RB.av+" м/с²"],["Бұрыштық үдеу a_ω", RB.aw+" рад/с²"],["Иық қадамы (HIP_SWING)", RB.stride_max+"°"],
-  ["Қадам циклі", RB.gait_T+" с"],["Басқару кезеңі dt", M.sim.dt+" с"],["HC-SR04 конусы", (US.fov*180/Math.PI).toFixed(0)+"°"],
-  ["HC-SR04 диапазоны", US.rmin+"–"+US.rmax+" м"],["Сенсор шуы σ", US.noise*100+" см"],["Нүктелер жады", US.memory+" с"],
+  ["Соқтығысу радиусы R", RB.R+" м"],["Тиімді жол ені b", RB.b+" м"],["v max", RB.vmax+" м/с"],["v min (артқа)", RB.vmin+" м/с"],
+  ["ω max", RB.wmax+" рад/с"],["Үдеу a_v", RB.av+" м/с²"],["Бұрыштық үдеу a_ω", RB.aw+" рад/с²"],["Дөңгелек радиусы", RB.wheel+" м"],
+  ["Аренаның масштабы", M.scale+" ×"],["Басқару кезеңі dt", M.sim.dt+" с"],["VL53L0X сәулесі", (US.fov*180/Math.PI).toFixed(0)+"°"],
+  ["VL53L0X диапазоны", US.rmin+"–"+US.rmax+" м"],["Сенсор шуы σ", US.noise*100+" см"],["Нүктелер жады", US.memory+" с"],
   ["DWA іріктеу", M.dwa.nv+" × "+M.dwa.nw],["DWA болжау горизонты", M.dwa.horizon+" с"],["DWA салмақтары α/β/γ/δ", [M.dwa.alpha,M.dwa.beta,M.dwa.gamma,M.dwa.delta].join(" / ")],
   ["TEB нүктелер саны", M.teb.n],["TEB ұзындығы", M.teb.lookahead+" м"],["TEB итерациялары", M.teb.iters],["TEB қауіпсіз қашықтық", M.teb.d_safe+" м"]];
 $("params").innerHTML = PL.map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("");
@@ -461,42 +461,32 @@ function drawBand(r) {
   ctx.fillText("t=" + lt.toFixed(1) + " с", X(lx) + 7, Y(ly) - 6);
 }
 
-// Паук-робот: дене, 4 аяқ (иық + тізе), кеудесінде радар (SG90 + HC-SR04)
-function drawSpider(g, x, y, th, ph, sl, sr, color, sc, faded, ra) {
-  g.save(); g.translate(x, y); g.rotate(-th); g.globalAlpha = faded ? .35 : 1;
-  const k = sc; // м -> px
-  // аяқтар
-  const legs = [ // [hipX, hipY, restAngle, side, pair]
-    [ 0.035,  0.03,  Math.PI*0.28, "L", 0], [ 0.035, -0.03, -Math.PI*0.28, "R", 1],
-    [-0.035,  0.03,  Math.PI*0.72, "L", 1], [-0.035, -0.03, -Math.PI*0.72, "R", 0]];
-  for (const [hx, hy, rest, side, pair] of legs) {
-    const stride = (side === "L" ? sl : sr) * Math.PI / 180;
-    const p = ph + (pair ? Math.PI : 0);
-    const swing = stride * Math.sin(p);
-    const lift = Math.max(0, Math.cos(p));
-    const a = side === "L" ? rest - swing : rest + swing;   // алға қадам: аяқ +x жаққа бұрылады
-    const L1 = 0.045, L2 = 0.035 * (1 - 0.35*lift);
-    const kx = hx + Math.cos(a)*L1, ky = hy + Math.sin(a)*L1;
-    const fx = kx + Math.cos(a)*L2, fy = ky + Math.sin(a)*L2;
-    g.strokeStyle = "#1e293b"; g.lineCap = "round";
-    g.lineWidth = 0.016*k; g.beginPath(); g.moveTo(hx*k, -hy*k); g.lineTo(kx*k, -ky*k); g.stroke();
-    g.lineWidth = 0.011*k; g.strokeStyle = lift > .2 ? "#64748b" : "#0f172a";
-    g.beginPath(); g.moveTo(kx*k, -ky*k); g.lineTo(fx*k, -fy*k); g.stroke();
-    g.fillStyle = "#2563eb"; g.fillRect((hx-0.011)*k, (-hy-0.008)*k, 0.022*k, 0.016*k);   // SG90
-    g.beginPath(); g.arc(fx*k, -fy*k, 0.0065*k, 0, 2*Math.PI); g.fillStyle = lift > .2 ? "#94a3b8" : "#0f172a"; g.fill();
+// 4 дөңгелекті робот: акрил шасси, 4 мотор + дөңгелек, батарея, L298N, ESP32, алдында SG90 + VL53L0X, MPU-6050
+function drawSpider(g, x, y, th, phL, phR, color, k, faded, ra) {
+  g.save(); g.translate(x, y); g.rotate(-th); if (faded) g.globalAlpha = 0.45;
+  const R = (x0, y0, w, h, c, r) => { g.fillStyle = c; if (r) { roundRectG(g, x0*k, -(y0+h)*k, w*k, h*k, r*k); g.fill(); } else g.fillRect(x0*k, -(y0+h)*k, w*k, h*k); };
+  for (const [wx, wy, ph] of [[0.072, 0.083, phL], [-0.072, 0.083, phL], [0.072, -0.083, phR], [-0.072, -0.083, phR]]) {
+    R(wx-0.033, wy-0.014, 0.066, 0.028, "#111827", 0.006);
+    g.strokeStyle = "#4b5563"; g.lineWidth = Math.max(1, 0.002*k);
+    const step = 0.011, off = ((ph || 0)*0.0325) % step;
+    for (let t = -0.033 + ((off + step) % step); t < 0.033; t += step) { g.beginPath(); g.moveTo((wx+t)*k, -(wy-0.012)*k); g.lineTo((wx+t)*k, -(wy+0.012)*k); g.stroke(); }
   }
-  // дене
-  g.fillStyle = color; roundRectG(g, -0.05*k, -0.04*k, 0.1*k, 0.08*k, 0.014*k); g.fill();
-  g.strokeStyle = "rgba(15,23,42,.55)"; g.lineWidth = 1.2; g.stroke();
-  g.fillStyle = "rgba(15,23,42,.55)"; g.fillRect(-0.03*k, -0.022*k, 0.045*k, 0.044*k);                 // ESP32
-  g.fillStyle = "#ef4444"; g.beginPath(); g.arc(-0.012*k, 0, 0.004*k, 0, 2*Math.PI); g.fill();
-  // радар: SG90 сервосы және оның үстіндегі HC-SR04
-  g.fillStyle = "#1e3a8a"; g.fillRect(0.04*k, -0.012*k, 0.026*k, 0.024*k);
-  g.save(); g.translate(0.058*k, 0); g.rotate(-(ra || 0));
-  g.fillStyle = "#0e7490"; g.fillRect(0.002*k, -0.02*k, 0.012*k, 0.04*k);
-  g.fillStyle = "#cbd5e1";
-  g.beginPath(); g.arc(0.016*k, -0.01*k, 0.0062*k, 0, 2*Math.PI); g.fill();
-  g.beginPath(); g.arc(0.016*k,  0.01*k, 0.0062*k, 0, 2*Math.PI); g.fill();
+  g.beginPath();
+  g.moveTo(-0.13*k, -0.068*k); g.lineTo(0.07*k, -0.068*k);
+  g.quadraticCurveTo(0.135*k, -0.068*k, 0.135*k, 0); g.quadraticCurveTo(0.135*k, 0.068*k, 0.07*k, 0.068*k);
+  g.lineTo(-0.13*k, 0.068*k); g.closePath();
+  g.fillStyle = "rgba(222,190,140,.92)"; g.fill(); g.strokeStyle = color; g.lineWidth = Math.max(1.5, 0.004*k); g.stroke();
+  for (const [mx, my] of [[0.072, 0.05], [-0.072, 0.05], [0.072, -0.05], [-0.072, -0.05]]) R(mx-0.024, my-0.012, 0.048, 0.024, "#facc15", 0.003);
+  R(-0.128, -0.05, 0.05, 0.1, "#18181b", 0.004);
+  R(-0.075, -0.024, 0.044, 0.048, "#dc2626", 0.003); R(-0.068, -0.014, 0.016, 0.028, "#111827");
+  R(-0.02, -0.036, 0.075, 0.072, "#1f2937", 0.004); R(-0.008, -0.022, 0.05, 0.044, "#0b1220", 0.002);
+  g.fillStyle = color; g.beginPath(); g.arc(0.017*k, 0, 0.008*k, 0, 2*Math.PI); g.fill();
+  R(0.08, -0.058, 0.02, 0.016, "#7c3aed", 0.002);
+  R(0.085, -0.012, 0.024, 0.024, "#1d4ed8", 0.002);
+  g.save(); g.translate(0.112*k, 0); g.rotate(-(ra || 0));
+  g.fillStyle = "#f8fafc"; g.fillRect(-0.004*k, -0.016*k, 0.012*k, 0.032*k);
+  g.fillStyle = "#6d28d9"; g.fillRect(0.004*k, -0.011*k, 0.008*k, 0.022*k);
+  g.fillStyle = "#020617"; g.beginPath(); g.arc(0.012*k, 0, 0.0035*k, 0, 2*Math.PI); g.fill();
   g.restore();
   g.restore();
 }
@@ -520,7 +510,7 @@ function render() {
     const r = f[a];
     if (r.c < 0) { ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), (RB.R + 0.02)*SC, 0, 2*Math.PI); ctx.fillStyle = "rgba(239,68,68,.25)"; ctx.fill(); }
     ctx.beginPath(); ctx.arc(X(r.x), Y(r.y), RB.R*SC, 0, 2*Math.PI); ctx.strokeStyle = COL_SOFT[a] + ".55)"; ctx.lineWidth = 1.2; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]);
-    drawSpider(ctx, X(r.x), Y(r.y), r.th, r.ph, r.sl, r.sr, COL[a], SC, false, r.ra);
+    drawSpider(ctx, X(r.x), Y(r.y), r.th, r.pL, r.pR, COL[a], SC, false, r.ra);
   }
   $("clock").textContent = f.t.toFixed(1);
   $("scrub").value = idx;
@@ -545,12 +535,12 @@ function updatePanels(f) {
     $(a+"-nc").textContent = m[4];
     $(a+"-eg").textContent = (m[5]*100).toFixed(1) + " см";
     setStatus(a, r);
-    const sm = RB.stride_max;
+    const sm = 100;
     for (const [side, val] of [["l", r.sl], ["r", r.sr]]) {
       const el = $(a+"-b"+side), u = Math.max(-1, Math.min(1, val/sm));
       el.style.background = COL[a];
       el.style.left = (u >= 0 ? 50 : 50 + 50*u) + "%"; el.style.width = Math.abs(50*u) + "%";
-      $(a+"-s"+side).textContent = val.toFixed(1) + "°";
+      $(a+"-s"+side).textContent = val.toFixed(0) + "%";
     }
     { const ra = r.ra || 0, u = Math.max(-1, Math.min(1, ra / US.radar.span)), el = $(a+"-ur");
       el.style.background = "#0e7490"; el.style.left = (u >= 0 ? 50 : 50 + 50*u) + "%"; el.style.width = Math.max(2, Math.abs(50*u)) + "%";
@@ -566,7 +556,7 @@ function updatePanels(f) {
     g.clearRect(0,0,mc.width,mc.height);
     g.strokeStyle = "#24304d"; g.lineWidth = 1;
     for (let i = 24; i < 192; i += 24) { g.beginPath(); g.moveTo(i,0); g.lineTo(i,192); g.stroke(); g.beginPath(); g.moveTo(0,i); g.lineTo(192,i); g.stroke(); }
-    drawSpider(g, 96, 96, Math.PI/2, r.ph, r.sl, r.sr, COL[a], 1100, false, r.ra);
+    drawSpider(g, 96, 96, Math.PI/2, r.pL, r.pR, COL[a], 520, false, r.ra);
   }
 }
 
@@ -660,7 +650,7 @@ if (DATA.batch) {
   const modes = [...new Set(Object.keys(DATA.batch).map(k => k.split("|")[0]))];
   const bm = $("batchMode");
   modes.forEach((m, i) => {
-    const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар HC-SR04" : "Идеал қабылдау";
+    const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар VL53L0X" : "Идеал қабылдау";
     b.onclick = () => { [...bm.children].forEach(x => x.classList.remove("on")); b.classList.add("on"); buildBatch(m); };
     bm.appendChild(b); if (i === 0) { b.classList.add("on"); buildBatch(m); }
   });

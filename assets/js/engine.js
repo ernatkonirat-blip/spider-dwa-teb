@@ -1,5 +1,6 @@
 /*
- * СӨЖ №3, 14-нұсқа — DWA және TEB. Паук-роботтың жергілікті навигациясын модельдеу қозғалтқышы.
+ * СӨЖ №3, 14-нұсқа — DWA және TEB. 4 дөңгелекті роботтың (4 × DC мотор, L298N, ESP32,
+ * SG90 үстіндегі VL53L0X лазер радары, MPU-6050) жергілікті навигациясын модельдеу қозғалтқышы.
  * python/v14_spider_sim.py файлының браузерлік нұсқасы (алгоритмдер мен параметрлер бірдей).
  * Браузерде де, Web Worker-де де жұмыс істейді.
  */
@@ -8,21 +9,23 @@
 
   // ===================== 1. ПАРАМЕТРЛЕР =====================
   const DEFAULTS = {
-    ROBOT: { R: 0.10, b: 0.12, vmax: 0.08, vmin: -0.03, wmax: 1.2, av: 0.15, aw: 1.8, stride_max: 20.0, gait_T: 0.6 },
-    SIM: { dt: 0.1, t_max: 180.0, goal_tol: 0.06 },
-    ARENA: [3.0, 2.0],
-    // 1 × HC-SR04 кеудедегі SG90 сервосының үстінде: радар сияқты ±span аралығында step қадаммен сканерлейді (10 Гц)
-    US: { radar: { x: 0.07, y: 0.0, span: 60 * Math.PI / 180, step: 20 * Math.PI / 180 },
-          fov: 30 * Math.PI / 180, rmin: 0.02, rmax: 0.8, noise: 0.005, rays: 7, memory: 8.0, use_range: 0.5 },
-    DWA: { nv: 7, nw: 15, horizon: 2.0, lookahead: 0.35, alpha: 1.0, beta: 0.6, gamma: 0.8, delta: 1.2, safety: 0.02 },
-    TEB: { n: 12, lookahead: 0.9, iters: 12, d_safe: 0.12, w_obs: 0.8, w_smooth: 0.35, w_path: 0.15, step: 0.5, k_w: 2.5 },
+    // 4WD шасси: ұзыны 26 см, ені 19 см (дөңгелектермен), b — тиімді жол ені (skid-steer), wheel — дөңгелек радиусы
+    ROBOT: { R: 0.14, b: 0.17, vmax: 0.25, vmin: -0.10, wmax: 2.0, av: 0.40, aw: 3.0, wheel: 0.0325, len: 0.26, wid: 0.19 },
+    SIM: { dt: 0.1, t_max: 120.0, goal_tol: 0.08 },
+    SCALE: 1.5,                         // сценарийлер 3 × 2 м негізінде құрылып, 1.5 есе үлкейтіледі
+    ARENA: [4.5, 3.0],
+    // VL53L0X лазер датчигі алдыңғы SG90 сервосының үстінде: ±span аралығында step қадаммен сканерлейді (20 Гц)
+    US: { radar: { x: 0.12, y: 0.0, span: 60 * Math.PI / 180, step: 15 * Math.PI / 180, per_tick: 2 },
+          fov: 25 * Math.PI / 180, rmin: 0.03, rmax: 1.2, noise: 0.01, rays: 5, memory: 6.0, use_range: 0.9 },
+    DWA: { nv: 7, nw: 15, horizon: 2.0, lookahead: 0.6, alpha: 1.0, beta: 0.6, gamma: 0.8, delta: 1.2, safety: 0.03 },
+    TEB: { n: 12, lookahead: 1.3, iters: 12, d_safe: 0.16, w_obs: 0.8, w_smooth: 0.35, w_path: 0.15, step: 0.5, k_w: 2.5 },
     ASTAR: { res: 0.04, inflate: 0.03, soft: 0.12 },
     DYN_SPEED: 1.0,
   };
   const SCENARIOS = {
     1: { title: "S1 Қойма: статикалық кедергілер", short: "S1 · Қойма", sub: "Сөрелер, жүк жәшіктері және картада жоқ екі кедергі" },
     2: { title: "S2 Динамикалық орта", short: "S2 · Динамикалық", sub: "Қозғалып жүрген үш нысан роботтың жолын кесіп өтеді" },
-    3: { title: "S3 Тар өткел және күрделі қозғалыс", short: "S3 · Тар өткел", sub: "Ені 34 см екі есік, зигзаг маршрут, картада жоқ кедергі" },
+    3: { title: "S3 Тар өткел және күрделі қозғалыс", short: "S3 · Тар өткел", sub: "Ені 50 см екі есік, зигзаг маршрут, картада жоқ кедергі" },
   };
   const ALGS = ["DWA", "TEB"];
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -60,7 +63,7 @@
 
   class World {
     constructor(sid, cfg, jitter, rnd, custom) {
-      const [W, H] = cfg.ARENA;
+      const K = cfg.SCALE || 1, W = cfg.ARENA[0] / K, H = cfg.ARENA[1] / K;
       this.cfg = cfg;
       rnd = rnd || RNG(0);
       const j = jitter ? 0.05 : 0, jit = () => rnd.uniform(-j, j);
@@ -89,9 +92,11 @@
                    [2.00, 0.665, 0.04, 0.665, 1], [2.00, 1.835, 0.04, 0.165, 1], [1.50 + jit(), 1.00 + jit(), 0.07, 0.07, 0]);
         circles.push([0.45, 0.45, 0.10, 1], [2.55, 1.55, 0.10, 1]);
       }
-      this.B = boxes.map(b => ({ cx: b[0], cy: b[1], hw: b[2], hh: b[3], m: !!b[4] }));
-      this.C = circles.map(c => ({ x: c[0], y: c[1], r: c[2], m: !!c[3], vx: 0, vy: 0 }));
-      this.dyn = dyn.map(d => ({ ax: d[0], ay: d[1], bx: d[2], by: d[3], sp: d[4], r: d[5], ph: d[6] }));
+      // 3 × 2 м негізіндегі сценарийді нақты өлшемге келтіру
+      this.start = [this.start[0] * K, this.start[1] * K, this.start[2]]; this.goal = [this.goal[0] * K, this.goal[1] * K];
+      this.B = boxes.map(b => ({ cx: b[0] * K, cy: b[1] * K, hw: b[2] * K, hh: b[3] * K, m: !!b[4] }));
+      this.C = circles.map(c => ({ x: c[0] * K, y: c[1] * K, r: c[2] * K, m: !!c[3], vx: 0, vy: 0 }));
+      this.dyn = dyn.map(d => ({ ax: d[0] * K, ay: d[1] * K, bx: d[2] * K, by: d[3] * K, sp: d[4] * K * 1.5, r: d[5] * K, ph: d[6] }));
       if (custom) {                       // қолданушы қосқан кедергілер және мақсат/старт
         for (const o of custom.obstacles || []) {
           if (o.type === "box") this.B.push({ cx: o.x, cy: o.y, hw: o.hw, hh: o.hh, m: !!o.m });
@@ -301,10 +306,10 @@
     for (let i = -n; i <= n; i++) a.push(i * U.radar.span / n);
     return a.concat(a.slice(1, -1).reverse());
   }
-  // (v, ω) -> сол және оң аяқтардың иық бұрышы, градус (main.py: HIP_SWING)
-  function strides(v, w, RB) {
-    const vl = v - w * RB.b / 2, vr = v + w * RB.b / 2, k = RB.stride_max / RB.vmax;
-    return [vl * k, vr * k];
+  // (v, ω) -> сол және оң жақ дөңгелектердің жылдамдығы, vmax-тан пайызбен (main.py: L298N PWM)
+  function wheels(v, w, RB) {
+    const vl = v - w * RB.b / 2, vr = v + w * RB.b / 2;
+    return [100 * vl / RB.vmax, 100 * vr / RB.vmax];
   }
 
   class Spider {
@@ -491,9 +496,12 @@
       if (hyp(this.w.goal[0] - this.x, this.w.goal[1] - this.y) < this.cfg.SIM.goal_tol) {
         this.done = true; this.ok = this.nc === 0; this.v = 0; this.wz = 0; return;
       }
-      const ra = this.seq[this.rk++ % this.seq.length];        // радар келесі бұрышқа бұрылады
-      const m = this.per.sense(this, ra, this.w.t); this.radarAng = ra; this.us[0] = m.r; this.hits = m.hits;
-      this.scan[ra.toFixed(3)] = m.r;
+      for (let q = 0; q < (this.cfg.US.radar.per_tick || 1); q++) {   // радар бір қадамда per_tick бұрышты өлшейді
+        const ra = this.seq[this.rk++ % this.seq.length];
+        const m = this.per.sense(this, ra, this.w.t); this.radarAng = ra; this.us[0] = m.r;
+        this.hits = q ? this.hits.concat(m.hits) : m.hits;
+        this.scan[ra.toFixed(3)] = m.r;
+      }
       this.maybeReplan();
       const t0 = performance.now();
       let [v, w] = this.alg === "DWA" ? this.planDWA() : this.planTEB();
@@ -509,9 +517,10 @@
       if (this.noise) { va *= 1 + this.rnd.normal(0, 0.03); wa *= 1 + this.rnd.normal(0, 0.03); }
       this.th = wrap(this.th + wa * dt);
       this.x += va * Math.cos(this.th) * dt; this.y += va * Math.sin(this.th) * dt;
-      const [sl, sr] = strides(this.v, this.wz, RB);
-      this.sl = sl; this.sr = sr;
-      this.phase = (this.phase + 2 * Math.PI * dt / RB.gait_T * Math.max(Math.abs(sl), Math.abs(sr)) / RB.stride_max) % (2 * Math.PI);
+      const [pl, pr] = wheels(this.v, this.wz, RB);
+      this.sl = pl; this.sr = pr;                                   // дөңгелек жылдамдығы, %
+      this.phL = ((this.phL || 0) + pl / 100 * RB.vmax * dt / RB.wheel) % (2 * Math.PI);   // дөңгелек айналу бұрышы (сурет үшін)
+      this.phR = ((this.phR || 0) + pr / 100 * RB.vmax * dt / RB.wheel) % (2 * Math.PI);
       this.L += Math.abs(va) * dt; this.T += dt; this.smooth += Math.abs(this.wz - wPrev);
       const c = this.w.sdfTrue(this.x, this.y) - RB.R;
       this.clear = c; this.dmin = Math.min(this.dmin, c);
@@ -559,5 +568,5 @@
                 ["eg", "e_g, м"], ["Rs", "R_s, %"], ["etr", "e_tr, м"], ["eta", "η_L, %"], ["smooth", "Тегістік, рад/с²"]];
 
   root.V14 = { DEFAULTS, SCENARIOS, ALGS, KEYS, clone, wrap, clamp, RNG, World, Perception, Spider, Sim, astar,
-               legLimit, strides, sdfBoxes, sdfCircles, resample, radarSeq };
+               legLimit, wheels, strides: wheels, sdfBoxes, sdfCircles, resample, radarSeq };
 })(typeof self !== "undefined" ? self : this);

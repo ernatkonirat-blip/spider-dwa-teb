@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spider DWA · TEB — СӨЖ №3, 14-нұсқа</title>
-<meta name="description" content="Төрт аяқты паук-роботтағы DWA және TEB жергілікті навигация алгоритмдері: симуляция, тәжірибелер, Bluetooth/Wi-Fi арқылы басқару.">
+<title>DWA · TEB · 4WD робот — СӨЖ №3, 14-нұсқа</title>
+<meta name="description" content="4 дөңгелекті роботтағы DWA және TEB жергілікті навигация алгоритмдері: симуляция, тәжірибелер, VL53L0X лазер радары, Bluetooth / Wi-Fi арқылы нақты роботты басқару">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f8cff' stroke-width='2' stroke-linecap='round'%3E%3Crect x='8' y='8' width='8' height='8' rx='2'/%3E%3Cpath d='M8 9 4 5 2 7M16 9l4-4 2 2M8 15l-4 4-2-2M16 15l4 4 2-2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-rover" viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="15" rx="3"/><rect x="2.5" y="6" width="3" height="5" rx="1"/><rect x="18.5" y="6" width="3" height="5" rx="1"/><rect x="2.5" y="14" width="3" height="5" rx="1"/><rect x="18.5" y="14" width="3" height="5" rx="1"/><path d="M10 5V3h4v2"/></symbol>
   <symbol id="i-spider" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8" rx="2"/><path d="M8 9 4 5 2 7"/><path d="M16 9l4-4 2 2"/><path d="M8 15l-4 4-2-2"/><path d="M16 15l4 4 2-2"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
@@ -55,13 +56,13 @@
 
 <header class="top">
   <a class="brand" href="#sim">
-    <span class="logo"><svg class="i"><use href="#i-spider"/></svg></span>
-    <span><b>Spider DWA · TEB</b><small>СӨЖ №3 · 14-нұсқа · KV SNAR 4243</small></span>
+    <span class="logo"><svg class="i"><use href="#i-rover"/></svg></span>
+    <span><b>DWA · TEB · 4WD</b><small>СӨЖ №3 · 14-нұсқа · KV SNAR 4243</small></span>
   </a>
   <nav class="nav" id="nav">
     <a href="#sim" data-view="sim"><svg class="i"><use href="#i-monitor"/></svg>Симуляция</a>
     <a href="#exp" data-view="exp"><svg class="i"><use href="#i-flask"/></svg>Тәжірибелер</a>
-    <a href="#robot" data-view="robot"><svg class="i"><use href="#i-spider"/></svg>Робот</a>
+    <a href="#robot" data-view="robot"><svg class="i"><use href="#i-rover"/></svg>Робот</a>
     <a href="#theory" data-view="theory"><svg class="i"><use href="#i-book"/></svg>Әдістеме</a>
   </nav>
   <a class="gh" href="https://github.com/ernatkonirat-blip/spider-dwa-teb" target="_blank" rel="noopener" title="GitHub репозиторийі"><svg class="i"><use href="#i-github"/></svg></a>
@@ -71,8 +72,8 @@
 <section class="view" id="view-sim">
   <div class="hero">
     <div>
-      <h1>DWA және TEB алгоритмдері төрт аяқты паук-роботта</h1>
-      <p>Екі робот бір ортада, бір уақытта жүреді. Кедергілерді кеудедегі радар (SG90 сервосына орнатылған бір HC-SR04, ±60° сканерлейді) арқылы көреді, глобалды маршрутты A* береді, ал жергілікті траекторияны DWA немесе TEB жоспарлайды.</p>
+      <h1>DWA және TEB алгоритмдері 4 дөңгелекті роботта</h1>
+      <p>Екі робот бір ортада, бір уақытта жүреді. Кедергілерді алдыңғы лазер радары (SG90 сервосына орнатылған VL53L0X, ±60° сканерлейді, 20 Гц) арқылы көреді, глобалды маршрутты A* береді, ал жергілікті траекторияны DWA немесе TEB жоспарлайды.</p>
     </div>
     <div class="seg big" id="scenTabs"></div>
   </div>
@@ -90,7 +91,7 @@
           <button class="btn ghost" id="bClear" title="Қосылған кедергілер мен өзгерістерді өшіру"><svg class="i"><use href="#i-trash"/></svg></button>
           <div class="spacer"></div>
           <div class="seg" id="percSeg">
-            <button data-mode="sensor" class="on" title="Картадағы кедергілер + радар HC-SR04"><svg class="i"><use href="#i-radar"/></svg>Радар HC-SR04</button>
+            <button data-mode="sensor" class="on" title="Картадағы кедергілер + радар VL53L0X"><svg class="i"><use href="#i-radar"/></svg>Радар VL53L0X</button>
             <button data-mode="ideal" title="Робот барлық кедергілерді және жылдамдығын біледі">Идеал</button>
           </div>
         </div>
@@ -149,7 +150,7 @@
   <div class="card expctl">
     <div class="row">
       <label>Қайталау саны<div class="seg" id="runsSeg"></div></label>
-      <label>Қабылдау режимі<div class="seg" id="expMode"><button data-m="sensor" class="on">Радар HC-SR04</button><button data-m="ideal" class="on">Идеал</button></div></label>
+      <label>Қабылдау режимі<div class="seg" id="expMode"><button data-m="sensor" class="on">Радар VL53L0X</button><button data-m="ideal" class="on">Идеал</button></div></label>
       <div class="spacer"></div>
       <button class="btn primary lg" id="bRun"><svg class="i"><use href="#i-play"/></svg><span>Іске қосу</span></button>
       <button class="btn lg" id="bCsv" disabled><svg class="i"><use href="#i-download"/></svg>CSV</button>
@@ -171,8 +172,8 @@
 <section class="view" id="view-robot" hidden>
   <div class="hero">
     <div>
-      <h1>Нақты паук-робот</h1>
-      <p>Сайт роботтың «миы» болады. Робот радар өлшемдерін (серво бұрышы + HC-SR04 қашықтығы) және одометриясын жібереді, сайт DWA немесе TEB арқылы (v, ω) есептеп, роботқа қайтарады, ал робот оны аяқтардың қадамына айналдырады. Робот жоқ кезде «Демо» режимі виртуалды паукпен жұмыс істейді.</p>
+      <h1>Нақты 4WD робот</h1>
+      <p>Сайт роботтың «миы» болады. Робот радар өлшемдерін (серво бұрышы + VL53L0X қашықтығы), гироскоп пен одометриясын жібереді, сайт DWA немесе TEB арқылы (v, ω) есептеп, роботқа қайтарады, ал робот оны сол және оң жақ моторлардың PWM-іне айналдырады. Робот жоқ кезде «Демо» режимі виртуалды роботпен жұмыс істейді.</p>
     </div>
   </div>
   <div class="grid">
@@ -184,7 +185,7 @@
             <button data-tool="goal"><svg class="i"><use href="#i-target"/></svg>Мақсат қою</button>
           </div>
           <div class="spacer"></div>
-          <label class="inl">Бөлме, м <input type="number" id="roomW" value="3" min="1" max="10" step="0.5"> × <input type="number" id="roomH" value="2" min="1" max="10" step="0.5"></label>
+          <label class="inl">Бөлме, м <input type="number" id="roomW" value="4" min="1" max="10" step="0.5"> × <input type="number" id="roomH" value="3" min="1" max="10" step="0.5"></label>
           <button class="btn ghost sm" id="bResetPose" title="Роботты старт нүктесіне қою (одометрияны нөлдеу)"><svg class="i"><use href="#i-restart"/></svg>Нөлдеу</button>
         </div>
         <div class="canvas-wrap"><canvas id="rcv"></canvas><div class="hint" id="rhint">Мақсатты қою үшін «Мақсат қою» таңдап, картаны бас</div></div>
@@ -210,7 +211,7 @@
           <div class="spacer"></div>
           <button class="btn primary" id="bLink"><svg class="i"><use href="#i-link"/></svg><span>Қосылу</span></button>
         </div>
-        <p class="note" id="linkNote">Bluetooth: Chrome немесе Edge (Windows, Android, macOS). Робот «SpiderBot» атымен көрінеді.</p>
+        <p class="note" id="linkNote">Bluetooth: Chrome немесе Edge (Windows, Android, macOS). Робот «Rover14» атымен көрінеді.</p>
       </div>
       <div class="card">
         <h2><svg class="i"><use href="#i-cpu"/></svg>Автономды режим</h2>
@@ -226,16 +227,16 @@
         <div class="phead"><h2><svg class="i"><use href="#i-sliders"/></svg>Баптау және калибровка</h2><button class="btn ghost sm" id="bCalDef">Әдепкі</button></div>
         <div id="calBox"></div>
         <div class="pgroup">
-          <h3><i style="background:#22c55e"></i>Қадамды калибрлеу (одометрия)</h3>
-          <p class="note" style="margin:0 0 8px">Роботты түзу жерге қой, «Тест» бас. Робот 10 с алға жүреді. Жүрген жолын метрмен өлшеп, см-мен жаз да, «Қолдану» бас.</p>
-          <div class="calrow"><button class="btn" id="bStepTest"><svg class="i"><use href="#i-play"/></svg><span>Тест: 10 с алға</span></button>
+          <h3><i style="background:#22c55e"></i>Жылдамдықты калибрлеу (одометрия)</h3>
+          <p class="note" style="margin:0 0 8px">Роботты еденге қой, алдында 1,5 м бос орын болсын. «Тест» бас: робот 4 с бойы v = 0.25 м/с командасымен алға жүреді. Жүрген жолын метрмен өлшеп, см-мен жаз да, «Қолдану» бас.</p>
+          <div class="calrow"><button class="btn" id="bStepTest"><svg class="i"><use href="#i-play"/></svg><span>Тест: 4 с алға</span></button>
             <label class="inl"><input type="number" id="stepMeas" placeholder="см" min="1" max="300" step="0.5"> см</label>
             <button class="btn primary" id="bStepApply">Қолдану</button></div>
           <div class="note" id="stepInfo"></div>
         </div>
         <div class="pgroup">
-          <h3><i style="background:#0e7490"></i>Радар: өз аяғын сүзу</h3>
-          <p class="note" style="margin:0 0 8px">Радар шеткі бұрыштарда роботтың өз аяғын көруі мүмкін, сонда сайт оны кедергі деп ойлайды. Роботты бос жерге қой (айналасында 30 см ішінде зат болмасын), «Үйрену» бас: 5 с ішінде радар әр бұрышта өз аяғын қай қашықтықта көретінін есте сақтайды да, кейін сол эхоларды елемейді.</p>
+          <h3><i style="background:#0e7490"></i>Радар: өз корпусын сүзу</h3>
+          <p class="note" style="margin:0 0 8px">Радар шеткі бұрыштарда роботтың өз дөңгелегін немесе сымын көруі мүмкін, сонда сайт оны кедергі деп ойлайды. Роботты бос жерге қой (айналасында 30 см ішінде зат болмасын), «Үйрену» бас: 5 с ішінде радар әр бұрышта өз корпусын қай қашықтықта көретінін есте сақтайды да, кейін сол эхоларды елемейді.</p>
           <div class="calrow"><button class="btn" id="bSelfLearn"><svg class="i"><use href="#i-radar"/></svg><span>Үйрену: 5 с</span></button>
             <button class="btn ghost" id="bSelfClear"><svg class="i"><use href="#i-trash"/></svg>Тазарту</button></div>
           <div class="note" id="selfInfo"></div>
@@ -251,10 +252,10 @@
         </div>
         <div class="seg full" id="spdSeg"><button data-s="1">Баяу</button><button data-s="2" class="on">Орташа</button><button data-s="3">Жылдам</button></div>
         <div class="acts">
-          <button class="btn" data-a="W"><svg class="i"><use href="#i-hand"/></svg>Сәлем</button>
-          <button class="btn" data-a="D"><svg class="i"><use href="#i-music"/></svg>Би</button>
-          <button class="btn" data-a="Z"><svg class="i"><use href="#i-sit"/></svg>Отыр</button>
-          <button class="btn" data-a="U"><svg class="i"><use href="#i-stand"/></svg>Тұр</button>
+          <button class="btn" data-a="SPIN" title="Орнында 360° айналу (гироскоп тексеру)"><svg class="i"><use href="#i-restart"/></svg>360° айналу</button>
+          <button class="btn" data-a="EIGHT" title="Сегіздік траектория"><svg class="i"><use href="#i-route"/></svg>Сегіздік</button>
+          <button class="btn" data-a="SCAN" title="Радар 180° толық сканерлейді"><svg class="i"><use href="#i-radar"/></svg>Радар 180°</button>
+          <button class="btn" data-a="GYRO" title="Робот тұрғанда гироскоптың нөлін қайта өлшеу"><svg class="i"><use href="#i-target"/></svg>Гироскоп нөлі</button>
         </div>
       </div>
       <div class="card">
@@ -267,7 +268,7 @@
 
 <!-- ======================= ӘДІСТЕМЕ ======================= -->
 <section class="view" id="view-theory" hidden>
-  <div class="hero"><div><h1>Әдістеме және математикалық модель</h1><p>Жүйенің құрылымы, паук-роботтың кинематикасы, сенсор моделі, DWA мен TEB алгоритмдері және бағалау көрсеткіштері.</p></div></div>
+  <div class="hero"><div><h1>Әдістеме және математикалық модель</h1><p>Жүйенің құрылымы, 4 дөңгелекті роботтың кинематикасы, сенсор моделі, DWA мен TEB алгоритмдері және бағалау көрсеткіштері.</p></div></div>
   <div class="card"><h2><svg class="i"><use href="#i-route"/></svg>Навигациялық жүйенің құрылымдық сызбасы</h2><div id="archSvg" class="arch"></div></div>
   <div class="tgrid" id="theory"></div>
 </section>

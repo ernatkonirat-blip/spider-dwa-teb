@@ -20,15 +20,15 @@
 
   // ===================== Параметрлер =====================
   const PARAMS = [
-    ["Паук-робот", "#4f8cff", [
-      ["ROBOT", "vmax", "v max, см/с", 0.03, 0.15, 0.005, v => (v * 100).toFixed(1)],
-      ["ROBOT", "wmax", "ω max, рад/с", 0.4, 2.0, 0.05, v => v.toFixed(2)],
-      ["ROBOT", "av", "Үдеу a_v, м/с²", 0.05, 0.4, 0.01, v => v.toFixed(2)],
-      ["ROBOT", "b", "Аяқтар арасы b, см", 0.08, 0.20, 0.005, v => (v * 100).toFixed(1)]]],
-    ["Радар: SG90 + HC-SR04", "#0e7490", [
+    ["4WD робот", "#4f8cff", [
+      ["ROBOT", "vmax", "v max, см/с", 0.08, 0.50, 0.01, v => (v * 100).toFixed(0)],
+      ["ROBOT", "wmax", "ω max, рад/с", 0.5, 4.0, 0.1, v => v.toFixed(1)],
+      ["ROBOT", "av", "Үдеу a_v, м/с²", 0.1, 1.0, 0.05, v => v.toFixed(2)],
+      ["ROBOT", "b", "Жол ені b, см", 0.10, 0.30, 0.005, v => (v * 100).toFixed(1)]]],
+    ["Радар: SG90 + VL53L0X", "#0e7490", [
       ["US.radar", "span", "Сканерлеу ±, °", 20 * Math.PI / 180, 90 * Math.PI / 180, 5 * Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
       ["US.radar", "step", "Серво қадамы, °", 10 * Math.PI / 180, 45 * Math.PI / 180, 5 * Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
-      ["US", "fov", "Конус бұрышы, °", 10 * Math.PI / 180, 60 * Math.PI / 180, Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
+      ["US", "fov", "Сәуле бұрышы, °", 5 * Math.PI / 180, 40 * Math.PI / 180, Math.PI / 180, v => (v * 180 / Math.PI).toFixed(0)],
       ["US", "noise", "Шу σ, см", 0, 0.03, 0.001, v => (v * 100).toFixed(1)],
       ["US", "memory", "Нүктелер жады, с", 1, 15, 0.5, v => v.toFixed(1)],
       ["US", "rmax", "Көру қашықтығы, м", 0.3, 2.0, 0.05, v => v.toFixed(2)],
@@ -93,7 +93,7 @@
   document.querySelectorAll("#percSeg button").forEach(b => b.onclick = () => {
     mode = b.dataset.mode; document.querySelectorAll("#percSeg button").forEach(x => x.classList.toggle("on", x === b)); restart();
   });
-  const hints = { view: "", obst: "Картаны бас: картада жоқ кедергі пайда болады. Робот оны тек HC-SR04 арқылы көреді",
+  const hints = { view: "", obst: "Картаны бас: картада жоқ кедергі пайда болады. Робот оны тек VL53L0X радары арқылы көреді",
                   goal: "Картаны бас: мақсат нүктесі ауысады", start: "Картаны бас: старт нүктесі ауысады" };
   document.querySelectorAll("#tools button").forEach(b => b.onclick = () => {
     tool = b.dataset.tool; document.querySelectorAll("#tools button").forEach(x => x.classList.toggle("on", x === b));
@@ -115,7 +115,7 @@
     else if (tool === "start") { const th = sim.world.start[2]; custom[sid].start = [x, y, th]; restart(); }
   });
 
-  const chipDefs = [["DWA", "DWA роботы", "i-spider"], ["TEB", "TEB роботы", "i-spider"], ["cones", "Сенсор конустары", "i-radar"],
+  const chipDefs = [["DWA", "DWA роботы", "i-rover"], ["TEB", "TEB роботы", "i-rover"], ["cones", "Сенсор конустары", "i-radar"],
     ["pts", "Сенсор нүктелері", "i-dots"], ["fan", "DWA кандидаттары", "i-fan"], ["band", "TEB таспасы", "i-band"],
     ["path", "Глобалды маршрут", "i-route"], ["trail", "Жүрген ізі", "i-trail"], ["dynpath", "Нысандар жолы", "i-route"]];
   for (const [key, label, icon] of chipDefs) {
@@ -135,10 +135,10 @@
       </div>
       <div class="hw"><canvas class="mini" id="mini-${a}" width="192" height="192"></canvas>
         <div class="bars">
-          <div class="bar"><span>Сол аяқтар</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0°</b></div>
-          <div class="bar"><span>Оң аяқтар</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0°</b></div>
+          <div class="bar"><span>Сол дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-bl"></div></div><b id="${a}-sl">0%</b></div>
+          <div class="bar"><span>Оң дөңгелектер</span><div class="track mid"><div class="fill" id="${a}-br"></div></div><b id="${a}-sr">0%</b></div>
           <div class="bar"><span>Радар бұрышы</span><div class="track mid"><div class="fill" id="${a}-ra"></div></div><b id="${a}-rA">0°</b></div>
-          <div class="bar"><span>HC-SR04</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
+          <div class="bar"><span>VL53L0X</span><div class="track"><div class="fill" id="${a}-ul"></div></div><b id="${a}-uL">—</b></div>
           <div class="vw" id="${a}-vw"></div>
         </div></div>`;
   }
@@ -206,14 +206,14 @@
       $(a + "-nc").textContent = m.Nc;
       $(a + "-eg").textContent = (m.eg * 100).toFixed(1) + " см";
       const st = $("st-" + a);
-      if (b.done) { st.className = "pill " + (b.ok ? "ok" : "bad"); st.textContent = b.ok ? "Мақсатқа жетті" : (m.eg < 0.07 ? "Жетті, соқтығысу болды" : "Уақыт бітті"); }
+      if (b.done) { st.className = "pill " + (b.ok ? "ok" : "bad"); st.textContent = b.ok ? "Мақсатқа жетті" : (m.eg < 0.09 ? "Жетті, соқтығысу болды" : "Уақыт бітті"); }
       else if (b.clear < 0) { st.className = "pill col"; st.textContent = "Соқтығысу"; }
       else { st.className = "pill run"; st.textContent = sim.tick ? "Жүруде" : "Дайын"; }
-      const sm = cfg.ROBOT.stride_max;
+      const sm = 100;
       for (const [side, val] of [["l", b.sl || 0], ["r", b.sr || 0]]) {
         const el = $(a + "-b" + side), u = V.clamp(val / sm, -1, 1);
         el.style.background = COL[a]; el.style.left = (u >= 0 ? 50 : 50 + 50 * u) + "%"; el.style.width = Math.abs(50 * u) + "%";
-        $(a + "-s" + side).textContent = val.toFixed(1) + "°";
+        $(a + "-s" + side).textContent = val.toFixed(0) + "%";
       }
       { const ra = b.radarAng || 0, u = V.clamp(ra / cfg.US.radar.span, -1, 1), el = $(a + "-ra");
         el.style.background = "#0e7490"; el.style.left = (u >= 0 ? 50 : 50 + 50 * u) + "%"; el.style.width = Math.max(2, Math.abs(50 * u)) + "%";
@@ -223,7 +223,7 @@
         el.style.background = echo ? (d < 0.3 ? "#ef4444" : "#22c55e") : "#334155";
         $(a + "-uL").textContent = echo ? (d * 100).toFixed(0) + " см" : "эхо жоқ"; }
       $(a + "-vw").textContent = `v = ${(b.v * 100).toFixed(1)} см/с   ω = ${b.wz.toFixed(2)} рад/с`;
-      R.miniSpider($("mini-" + a), b, a);
+      R.miniRover($("mini-" + a), b, a);
     }
   }
 
@@ -279,7 +279,7 @@
     const seg = $("expShow"); seg.innerHTML = "";
     expShowMode = expRes.modes[0];
     expRes.modes.forEach(m => {
-      const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар HC-SR04" : "Идеал"; b.classList.toggle("on", m === expShowMode);
+      const b = document.createElement("button"); b.textContent = m === "sensor" ? "Радар VL53L0X" : "Идеал"; b.classList.toggle("on", m === expShowMode);
       b.onclick = () => { expShowMode = m; [...seg.children].forEach(x => x.classList.toggle("on", x === b)); drawExp(); };
       seg.appendChild(b);
     });
@@ -316,7 +316,7 @@
     const rows = [["Режим", "Сценарий", "Алгоритм"].concat(V.KEYS.flatMap(([, n]) => [n, n + " σ"]))];
     for (const m of expRes.modes) for (const s of [1, 2, 3]) for (const a of ALGS) {
       const r = expRes.res[m + "|" + s];
-      rows.push([m === "sensor" ? "Радар HC-SR04" : "Идеал", V.SCENARIOS[s].title, a].concat(V.KEYS.flatMap(([k]) => [r.mean[a][k], r.std[a][k]].map(v => v.toFixed(4).replace(".", ",")))));
+      rows.push([m === "sensor" ? "Радар VL53L0X" : "Идеал", V.SCENARIOS[s].title, a].concat(V.KEYS.flatMap(([k]) => [r.mean[a][k], r.std[a][k]].map(v => v.toFixed(4).replace(".", ",")))));
     }
     const blob = new Blob(["﻿" + rows.map(r => r.join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `v14_dwa_teb_${expRes.runs}runs.csv`; a.click();
