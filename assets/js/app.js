@@ -261,7 +261,7 @@
   $("bRun").onclick = () => {
     if (worker) { worker.terminate(); worker = null; setRunBtn(false); $("progTxt").textContent = "Тоқтатылды."; return; }
     const modes = [...document.querySelectorAll("#expMode button.on")].map(b => b.dataset.m);
-    try { worker = new Worker("assets/js/worker.js?v=15.0"); }
+    try { worker = new Worker("assets/js/worker.js?v=15.1"); }
     catch (e) { $("progTxt").textContent = "Web Worker іске қосылмады. Сайтты GitHub Pages арқылы (http/https) ашыңыз."; return; }
     setRunBtn(true); $("prog").style.width = "0%";
     const t0 = performance.now();

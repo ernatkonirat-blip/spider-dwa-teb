@@ -102,14 +102,17 @@
       const n = rb.nav; if (!n) return;
       const g = this.g, S = this.S, c = Math.cos(rb.th), s = Math.sin(rb.th), f = RB.len / 2, hw = RB.wid / 2 + 0.03;
       const P = (fx, fy) => [this.X(rb.x + c * fx - s * fy), this.Y(rb.y + s * fx + c * fy)];
-      const zc = ["rgba(34,197,94,.10)", "rgba(245,158,11,.16)", "rgba(239,68,68,.20)"], zs = ["rgba(34,197,94,.55)", "rgba(245,158,11,.6)", "rgba(239,68,68,.7)"];
+      // Аймақтар радар орнынан шығатын секторлар болып салынады (±span): Z3 жасыл, Z2 сары, Z1 қызыл
+      const zc = ["rgba(34,197,94,.14)", "rgba(245,158,11,.22)", "rgba(239,68,68,.30)"], zs = ["rgba(34,197,94,.6)", "rgba(245,158,11,.7)", "rgba(239,68,68,.8)"];
+      const span = (rb.cfg && rb.cfg.US.radar.span) || Math.PI / 3, [ox, oy] = P(f, 0);
       for (let i = 2; i >= 0; i--) {
-        const L = n.zones[i];
-        const q = [P(f, hw), P(f + L, hw), P(f + L, -hw), P(f, -hw)];
-        g.beginPath(); g.moveTo(...q[0]); for (const p of q.slice(1)) g.lineTo(...p); g.closePath();
+        const L = n.zones[i] * S;
+        g.beginPath(); g.moveTo(ox, oy); g.arc(ox, oy, L, -(rb.th + span), -(rb.th - span)); g.closePath();
         g.fillStyle = zc[2 - i]; g.fill(); g.strokeStyle = zs[2 - i]; g.lineWidth = 1; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
       }
-      if (n.dF < 9) { const [x1, y1] = P(f + n.dF, -hw - 0.02), [x2, y2] = P(f + n.dF, hw + 0.02); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = "#ef4444"; g.lineWidth = 2; g.stroke(); }
+      if (n.dF < 9) {                                                   // ең жақын кедергі: дәліздегі қашықтық
+        g.beginPath(); g.arc(ox, oy, n.dF * S, -(rb.th + 0.25), -(rb.th - 0.25)); g.strokeStyle = "#ef4444"; g.lineWidth = 2.5; g.stroke();
+      }
       for (const [pt, lab] of [[n.A, "A"], [n.Bp, "B"]]) if (pt && n.st === "AVOID") {
         const x = this.X(pt[0]), y = this.Y(pt[1]);
         g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 7, y); g.lineTo(x, y + 7); g.lineTo(x - 7, y); g.closePath();

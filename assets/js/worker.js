@@ -1,5 +1,5 @@
 /* Тәжірибелер сериясын фондық ағында орындау (бет қатып қалмауы үшін). */
-importScripts("engine.js?v=15.0");
+importScripts("engine.js?v=15.1");
 self.onmessage = e => {
   const { cfg, runs, modes } = e.data, V = self.V14;
   const jobs = [];
