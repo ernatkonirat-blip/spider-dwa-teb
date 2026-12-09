@@ -5,7 +5,7 @@
 Пән: KV SNAR 4243 «Автономды роботтарды навигациялау жүйесі» · Білім беру бағдарламасы: 6B07104 «Роботтар және робототехникалық жүйелер»
 Орындаған: **Ернат Маратұлы**, РиРС 23-11, АТУ
 
-**Сайт:** https://ernatkonirat-blip.github.io/spider-dwa-teb/
+**Сайт:** https://dwa-teb.mindrelay.tech/
 
 ![Траекториялар](python/results/v14_trajectories.png)
 
